@@ -3,10 +3,7 @@ package sender
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"net/http"
-	"runtime"
-	"strings"
 
 	pkgErr "github.com/pkg/errors"
 )
@@ -21,19 +18,19 @@ type LogContext struct {
 
 func RespondWithError(ctx context.Context, w http.ResponseWriter, status int, err error) {
 
-	pc, _, line, ok := runtime.Caller(1) // caller of respondWithError
-	funcName := "unknown"
-	if ok {
-		if fn := runtime.FuncForPC(pc); fn != nil {
-			// Strip package path, keep only function name
-			fullName := fn.Name()
-			parts := strings.Split(fullName, ".")
-			funcName = parts[len(parts)-1]
-		}
-	}
+	// pc, _, line, ok := runtime.Caller(1) // caller of respondWithError
+	// funcName := "unknown"
+	// if ok {
+	// 	if fn := runtime.FuncForPC(pc); fn != nil {
+	// 		// Strip package path, keep only function name
+	// 		fullName := fn.Name()
+	// 		parts := strings.Split(fullName, ".")
+	// 		funcName = parts[len(parts)-1]
+	// 	}
+	// }
 
-	// Log concise error
-	log.Printf("Error in %s:%d: %v\n", funcName, line, err)
+	// // Log concise error
+	// log.Printf("Error in %s:%d: %v\n", funcName, line, err)
 
 	if logCtx, ok := ctx.Value(logContextKey).(*LogContext); ok {
 		logCtx.Error = pkgErr.WithStack(err)

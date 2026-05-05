@@ -6,14 +6,14 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/roadmap/internal/middleware"
 	"github.com/roadmap/internal/repo"
 	"github.com/roadmap/internal/sender"
+	"github.com/roadmap/internal/service"
 )
 
 type AuthHandler struct {
 	authRepo *repo.AuthRepo
-	mw       *middleware.Handler
+	svc       *service.Handler
 }
 
 type parameters struct {
@@ -30,10 +30,10 @@ type JsonResponse struct {
 
 var ErrEmaiAndPasswordRequired = errors.New("Email and password are required")
 
-func NewAuthHandler(authRepo *repo.AuthRepo, mw *middleware.Handler) *AuthHandler {
+func NewAuthHandler(authRepo *repo.AuthRepo,  svc *service.Handler) *AuthHandler {
 	return &AuthHandler{
 		authRepo: authRepo,
-		mw:       mw,
+		svc:       svc,
 	}
 }
 
@@ -53,7 +53,7 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hashedPassword, err := middleware.HashPassword(params.Password)
+	hashedPassword, err := service.HashPassword(params.Password)
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
@@ -68,7 +68,7 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := a.mw.GenerateJWT(user.ID)
+	token, err := a.svc.GenerateJWT(user.ID)
 
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
@@ -80,5 +80,46 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Token: token,
 		ID:    user.ID.String(),
 		Plan:  user.Plan,
+	})
+}
+
+func (a *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	decoder := json.NewDecoder(r.Body)
+	params := parameters{}
+	err := decoder.Decode(&params)
+
+	if err != nil {
+		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
+		return
+	}
+
+	if params.Password == "" || params.Email == "" {
+		sender.RespondWithError(ctx, w, http.StatusBadRequest, ErrEmaiAndPasswordRequired)
+		return
+	}
+
+	user, err := a.authRepo.GetUserByEmail(params.Email)
+	if err != nil {
+		sender.RespondWithError(ctx, w, http.StatusNotFound, err)
+		return
+	}
+
+	exists := service.CheckPassword(params.Password, user.HashedPassword)
+	if !exists {
+		sender.RespondWithError(ctx, w, http.StatusNotFound, errors.New("Not found"))
+		return
+	}
+
+	token, err := a.svc.GenerateJWT(user.ID)
+	if err != nil {
+		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
+		return
+	}
+
+	sender.RespondWithJSON(w, http.StatusOK, JsonResponse{
+		Email: user.Email,
+		Token: token,
+		ID:    user.ID.String(),
 	})
 }
