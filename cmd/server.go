@@ -26,14 +26,14 @@ import (
 	"github.com/roadmap/pkg"
 )
 
-func newServer(cfg *pkg.Config, authHandler *handlers.AuthHandler) http.Handler {
+func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(midware.RequireAuth(cfg.JWTSecret))
+	r.Use(midware.RequestLogger(logger))
+
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
-	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 
@@ -80,7 +80,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      newServer(cfg, authHandler),
+		Handler:      newServer(cfg, logger, authHandler),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  time.Minute,
