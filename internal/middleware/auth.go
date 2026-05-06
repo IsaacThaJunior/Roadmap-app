@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/roadmap/internal/sender"
 	"github.com/roadmap/internal/service"
 )
@@ -14,11 +15,10 @@ type contextKey string
 
 const userIDContextKey contextKey = "userID"
 
-// UserIDFromContext retrieves the authenticated user's ID from the request context.
-// func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
-// 	id, ok := ctx.Value(userIDContextKey).(uuid.UUID)
-// 	return id, ok
-// }
+func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(userIDContextKey).(uuid.UUID)
+	return id, ok
+}
 
 func RequireAuth(tokenSecret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

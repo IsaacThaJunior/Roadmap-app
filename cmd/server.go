@@ -26,11 +26,10 @@ import (
 	"github.com/roadmap/pkg"
 )
 
-func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler) http.Handler {
+func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler, projectHandler *handlers.ProjectHandler, conversationHandler *handlers.ConversationHandler) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(midware.RequestLogger(logger))
-
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -47,7 +46,10 @@ func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthH
 
 		r.Group(func(r chi.Router) {
 			r.Use(midware.RequireAuth(cfg.JWTSecret))
-			// protected routes go here
+			r.Post("/projects", projectHandler.SubmitProject)
+			r.Get("/projects", projectHandler.GetUserProjects)
+			r.Get("/projects/{projectID}/roadmap", projectHandler.GetRoadmap)
+			r.Post("/chat", conversationHandler.AskQuestion)
 		})
 	})
 
@@ -75,12 +77,23 @@ func run() error {
 
 	queries := database.New(pool)
 	authRepo := repo.NewAuthRepo(queries)
+	projectRepo := repo.NewProject(queries)
+	roadmapRepo := repo.NewRoadmapRepo(queries)
+	messageRepo := repo.NewMessageRepo(queries)
+
 	svcHandler := service.NewHandler(cfg.JWTSecret)
+	projectService := service.NewProjectService(projectRepo, authRepo)
+	aiService := service.NewAIService(cfg.AIAPIKey)
+	roadmapService := service.NewRoadmapService(roadmapRepo, projectRepo, aiService)
+	conversationService := service.NewConversationService(messageRepo, roadmapRepo, authRepo, aiService)
+
 	authHandler := handlers.NewAuthHandler(authRepo, svcHandler)
+	projectHandler := handlers.NewProjectHandler(projectService, projectRepo, roadmapService)
+	conversationHandler := handlers.NewConversationHandler(conversationService)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      newServer(cfg, logger, authHandler),
+		Handler:      newServer(cfg, logger, authHandler, projectHandler, conversationHandler),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  time.Minute,

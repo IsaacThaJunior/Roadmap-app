@@ -17,9 +17,10 @@ const (
 	FreePlanMaxProjects = 3
 )
 
-func NewProjectService(projectRepo *repo.ProjectRepo) *ProjectService {
+func NewProjectService(projectRepo *repo.ProjectRepo, userRepo *repo.AuthRepo) *ProjectService {
 	return &ProjectService{
 		projectRepo: projectRepo,
+		userRepo:    userRepo,
 	}
 }
 

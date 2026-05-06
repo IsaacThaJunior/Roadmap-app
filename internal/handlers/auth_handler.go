@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/roadmap/internal/logctx"
 	"github.com/roadmap/internal/repo"
 	"github.com/roadmap/internal/sender"
 	"github.com/roadmap/internal/service"
@@ -67,6 +68,7 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
+	logctx.Get(ctx).SetUserID(user.ID)
 
 	token, err := a.svc.GenerateJWT(user.ID)
 
@@ -110,6 +112,7 @@ func (a *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		sender.RespondWithError(ctx, w, http.StatusNotFound, errors.New("Not found"))
 		return
 	}
+	logctx.Get(ctx).SetUserID(user.ID)
 
 	token, err := a.svc.GenerateJWT(user.ID)
 	if err != nil {
