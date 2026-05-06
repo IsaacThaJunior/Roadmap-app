@@ -65,3 +65,12 @@ func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
+
+func (a *AuthRepo) GetUserPlan(userID string) (string, error) {
+	user, err := a.GetUserByID(userID)
+	if err != nil {
+		return "", err
+	}
+
+	return user.Plan, nil
+}

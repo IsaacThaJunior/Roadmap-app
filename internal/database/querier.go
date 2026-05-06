@@ -11,6 +11,7 @@ import (
 )
 
 type Querier interface {
+	CountProjectsByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
 	// messages.sql
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	// projects.sql

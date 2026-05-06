@@ -11,6 +11,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const countProjectsByUserID = `-- name: CountProjectsByUserID :one
+SELECT COUNT(*)
+FROM projects
+WHERE user_id = $1
+`
+
+func (q *Queries) CountProjectsByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectsByUserID, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (id, user_id, form_data)
 VALUES ($1, $2, $3)
