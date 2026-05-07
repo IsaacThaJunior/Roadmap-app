@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/roadmap/internal/database"
 	"github.com/roadmap/internal/logctx"
 	"github.com/roadmap/internal/middleware"
 	"github.com/roadmap/internal/repo"
@@ -15,28 +17,43 @@ import (
 	"github.com/roadmap/internal/service"
 )
 
+// interfaces consumed by ProjectHandler
+type projectCreatorSvc interface {
+	CreateProject(userID string, formData repo.FormData) (*database.Project, error)
+	GetUserPlan(userID string) (string, error)
+}
+
+type projectQuerierRepo interface {
+	GetProjectsByUserID(userID string) ([]database.Project, error)
+}
+
+type roadmapSvc interface {
+	GenerateAndSaveRoadmap(ctx context.Context, projectID string, formData repo.FormData, plan string) (*database.Roadmap, error)
+	GetRoadmap(ctx context.Context, projectID string, userID uuid.UUID) (*database.Roadmap, error)
+}
+
 type ProjectHandler struct {
-	projectService *service.ProjectService
-	projectRepo    *repo.ProjectRepo
-	roadmapService *service.RoadmapService
+	projectSvc  projectCreatorSvc
+	projectRepo projectQuerierRepo
+	roadmapSvc  roadmapSvc
 }
 
 func NewProjectHandler(
-	projectService *service.ProjectService,
-	projectRepo *repo.ProjectRepo,
-	roadmapService *service.RoadmapService,
+	projectSvc projectCreatorSvc,
+	projectRepo projectQuerierRepo,
+	roadmapSvc roadmapSvc,
 ) *ProjectHandler {
 	return &ProjectHandler{
-		projectService: projectService,
-		projectRepo:    projectRepo,
-		roadmapService: roadmapService,
+		projectSvc:  projectSvc,
+		projectRepo: projectRepo,
+		roadmapSvc:  roadmapSvc,
 	}
 }
 
 type roadmapResponse struct {
-	ID        uuid.UUID       `json:"id"`
-	ProjectID uuid.UUID       `json:"project_id"`
-	Structure json.RawMessage `json:"structure"`
+	ID        uuid.UUID        `json:"id"`
+	ProjectID uuid.UUID        `json:"project_id"`
+	Structure json.RawMessage  `json:"structure"`
 	CreatedAt pgtype.Timestamp `json:"created_at"`
 }
 
@@ -57,14 +74,20 @@ func (h *ProjectHandler) SubmitProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, err := h.projectService.CreateProject(userID.String(), formData)
+	project, err := h.projectSvc.CreateProject(userID.String(), formData)
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusBadRequest, err)
 		return
 	}
 	lc.SetProjectID(project.ID)
 
-	savedRoadmap, err := h.roadmapService.GenerateAndSaveRoadmap(ctx, project.ID.String(), formData)
+	plan, err := h.projectSvc.GetUserPlan(userID.String())
+	if err != nil {
+		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
+		return
+	}
+
+	savedRoadmap, err := h.roadmapSvc.GenerateAndSaveRoadmap(ctx, project.ID.String(), formData, plan)
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
@@ -96,7 +119,7 @@ func (h *ProjectHandler) GetRoadmap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	roadmap, err := h.roadmapService.GetRoadmap(ctx, projectID, userID)
+	roadmap, err := h.roadmapSvc.GetRoadmap(ctx, projectID, userID)
 	if err != nil {
 		if errors.Is(err, service.ErrRoadmapForbidden) {
 			sender.RespondWithError(ctx, w, http.StatusForbidden, err)

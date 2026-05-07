@@ -20,6 +20,12 @@ func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	return id, ok
 }
 
+// ContextWithUserID injects a userID into a context. Used in tests to simulate
+// the value set by RequireAuth middleware.
+func ContextWithUserID(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, userIDContextKey, id)
+}
+
 func RequireAuth(tokenSecret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

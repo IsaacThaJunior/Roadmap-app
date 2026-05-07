@@ -6,15 +6,26 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/google/uuid"
+	"github.com/roadmap/internal/database"
 	"github.com/roadmap/internal/logctx"
-	"github.com/roadmap/internal/repo"
 	"github.com/roadmap/internal/sender"
 	"github.com/roadmap/internal/service"
 )
 
+// interfaces consumed by AuthHandler
+type userStorer interface {
+	CreateUser(email, hashedPassword string) (*database.User, error)
+	GetUserByEmail(email string) (*database.User, error)
+}
+
+type tokenIssuer interface {
+	GenerateJWT(userID uuid.UUID) (string, error)
+}
+
 type AuthHandler struct {
-	authRepo *repo.AuthRepo
-	svc       *service.Handler
+	authRepo userStorer
+	svc      tokenIssuer
 }
 
 type parameters struct {
@@ -31,24 +42,18 @@ type JsonResponse struct {
 
 var ErrEmaiAndPasswordRequired = errors.New("Email and password are required")
 
-func NewAuthHandler(authRepo *repo.AuthRepo,  svc *service.Handler) *AuthHandler {
-	return &AuthHandler{
-		authRepo: authRepo,
-		svc:       svc,
-	}
+func NewAuthHandler(authRepo userStorer, svc tokenIssuer) *AuthHandler {
+	return &AuthHandler{authRepo: authRepo, svc: svc}
 }
 
 func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	decoder := json.NewDecoder(r.Body)
-	params := parameters{}
-	err := decoder.Decode(&params)
 
-	if err != nil {
+	var params parameters
+	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
-
 	if params.Password == "" || params.Email == "" {
 		sender.RespondWithError(ctx, w, http.StatusBadRequest, ErrEmaiAndPasswordRequired)
 		return
@@ -59,11 +64,9 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
-
 	log.Print(hashedPassword)
 
 	user, err := a.authRepo.CreateUser(params.Email, hashedPassword)
-
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
@@ -71,7 +74,6 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	logctx.Get(ctx).SetUserID(user.ID)
 
 	token, err := a.svc.GenerateJWT(user.ID)
-
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
@@ -87,15 +89,12 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 func (a *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	decoder := json.NewDecoder(r.Body)
-	params := parameters{}
-	err := decoder.Decode(&params)
 
-	if err != nil {
+	var params parameters
+	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
-
 	if params.Password == "" || params.Email == "" {
 		sender.RespondWithError(ctx, w, http.StatusBadRequest, ErrEmaiAndPasswordRequired)
 		return
@@ -107,8 +106,7 @@ func (a *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exists := service.CheckPassword(params.Password, user.HashedPassword)
-	if !exists {
+	if !service.CheckPassword(params.Password, user.HashedPassword) {
 		sender.RespondWithError(ctx, w, http.StatusNotFound, errors.New("Not found"))
 		return
 	}

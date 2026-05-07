@@ -9,6 +9,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type GuestRoadmap struct {
+	ID              uuid.UUID        `json:"id"`
+	SessionToken    string           `json:"session_token"`
+	FormData        []byte           `json:"form_data"`
+	Structure       []byte           `json:"structure"`
+	ClaimedByUserID pgtype.UUID      `json:"claimed_by_user_id"`
+	CreatedAt       pgtype.Timestamp `json:"created_at"`
+	ExpiresAt       pgtype.Timestamp `json:"expires_at"`
+}
+
+type GuestSession struct {
+	ID               uuid.UUID        `json:"id"`
+	SessionToken     string           `json:"session_token"`
+	IpAddress        string           `json:"ip_address"`
+	RoadmapGenerated bool             `json:"roadmap_generated"`
+	CreatedAt        pgtype.Timestamp `json:"created_at"`
+	ExpiresAt        pgtype.Timestamp `json:"expires_at"`
+}
+
 type Message struct {
 	ID        uuid.UUID        `json:"id"`
 	RoadmapID uuid.UUID        `json:"roadmap_id"`

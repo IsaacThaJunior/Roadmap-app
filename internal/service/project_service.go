@@ -8,20 +8,25 @@ import (
 	"github.com/roadmap/internal/repo"
 )
 
-type ProjectService struct {
-	projectRepo *repo.ProjectRepo
-	userRepo    *repo.AuthRepo
+// interfaces consumed by ProjectService
+type projectCreatorRepo interface {
+	CreateProject(userID string, formData repo.FormData) (*database.Project, error)
+	GetProjectCountByUserID(userID string) (int, error)
 }
 
-const (
-	FreePlanMaxProjects = 3
-)
+type userPlanProvider interface {
+	GetUserPlan(userID string) (string, error)
+}
 
-func NewProjectService(projectRepo *repo.ProjectRepo, userRepo *repo.AuthRepo) *ProjectService {
-	return &ProjectService{
-		projectRepo: projectRepo,
-		userRepo:    userRepo,
-	}
+type ProjectService struct {
+	projectRepo projectCreatorRepo
+	userRepo    userPlanProvider
+}
+
+const FreePlanMaxProjects = 3
+
+func NewProjectService(projectRepo projectCreatorRepo, userRepo userPlanProvider) *ProjectService {
+	return &ProjectService{projectRepo: projectRepo, userRepo: userRepo}
 }
 
 type ValidationError struct {
@@ -30,117 +35,78 @@ type ValidationError struct {
 }
 
 func (s *ProjectService) ValidateFormData(formData repo.FormData) []ValidationError {
-	var errors []ValidationError
+	var errs []ValidationError
 
-	// Validate App Type
 	if strings.TrimSpace(formData.AppType) == "" {
-		errors = append(errors, ValidationError{
-			Field:   "app_type",
-			Message: "App type is required",
-		})
+		errs = append(errs, ValidationError{Field: "app_type", Message: "App type is required"})
 	} else {
-		validAppTypes := map[string]bool{
-			"mobile": true, "web": true, "desktop": true,
-		}
-		if !validAppTypes[strings.ToLower(formData.AppType)] {
-			errors = append(errors, ValidationError{
-				Field:   "app_type",
-				Message: "App type must be one of: mobile, web, desktop",
-			})
+		valid := map[string]bool{"mobile": true, "web": true, "desktop": true}
+		if !valid[strings.ToLower(formData.AppType)] {
+			errs = append(errs, ValidationError{Field: "app_type", Message: "App type must be one of: mobile, web, desktop"})
 		}
 	}
 
-	// Validate Experience Level
 	if strings.TrimSpace(formData.ExperienceLevel) == "" {
-		errors = append(errors, ValidationError{
-			Field:   "experience_level",
-			Message: "Experience level is required",
-		})
+		errs = append(errs, ValidationError{Field: "experience_level", Message: "Experience level is required"})
 	} else {
-		validLevels := map[string]bool{
-			"beginner": true, "intermediate": true, "advanced": true,
-		}
-		if !validLevels[strings.ToLower(formData.ExperienceLevel)] {
-			errors = append(errors, ValidationError{
-				Field:   "experience_level",
-				Message: "Experience level must be: beginner, intermediate, or advanced",
-			})
+		valid := map[string]bool{"beginner": true, "intermediate": true, "advanced": true}
+		if !valid[strings.ToLower(formData.ExperienceLevel)] {
+			errs = append(errs, ValidationError{Field: "experience_level", Message: "Experience level must be: beginner, intermediate, or advanced"})
 		}
 	}
 
-	// Validate Description
-	description := strings.TrimSpace(formData.Description)
-	if description == "" {
-		errors = append(errors, ValidationError{
-			Field:   "description",
-			Message: "Project description is required",
-		})
-	} else if len(description) < 10 {
-		errors = append(errors, ValidationError{
-			Field:   "description",
-			Message: "Description must be at least 10 characters",
-		})
+	desc := strings.TrimSpace(formData.Description)
+	if desc == "" {
+		errs = append(errs, ValidationError{Field: "description", Message: "Project description is required"})
+	} else if len(desc) < 10 {
+		errs = append(errs, ValidationError{Field: "description", Message: "Description must be at least 10 characters"})
 	}
 
-	return errors
+	return errs
 }
 
-// CheckUserLimit enforces freemium limits
 func (s *ProjectService) CheckUserLimit(userID string) error {
-	// Get user's project count
-	projectCount, err := s.projectRepo.GetProjectCountByUserID(userID)
+	count, err := s.projectRepo.GetProjectCountByUserID(userID)
 	if err != nil {
 		return fmt.Errorf("failed to check project count: %w", err)
 	}
-
-	// Get user's plan
-	userPlan, err := s.userRepo.GetUserPlan(userID)
+	plan, err := s.userRepo.GetUserPlan(userID)
 	if err != nil {
 		return fmt.Errorf("failed to check user plan: %w", err)
 	}
-
-	// Enforce free tier limits
-	if userPlan == "free" && projectCount >= FreePlanMaxProjects {
+	if plan == "free" && count >= FreePlanMaxProjects {
 		return fmt.Errorf(
-			"free plan limited to %d projects. You have created %d projects. Please upgrade to paid plan for unlimited projects",
-			FreePlanMaxProjects,
-			projectCount,
+			"free plan limited to %d projects. You have %d. Upgrade for unlimited projects",
+			FreePlanMaxProjects, count,
 		)
 	}
-
 	return nil
 }
 
-// CreateProject handles the complete project creation flow
-func (s *ProjectService) CreateProject(userID string, formData repo.FormData) (*database.Project, error) {
+// GetUserPlan exposes the plan lookup so handlers can pass it downstream
+// (e.g. to select the right AI prompt tier).
+func (s *ProjectService) GetUserPlan(userID string) (string, error) {
+	return s.userRepo.GetUserPlan(userID)
+}
 
-	// Validate form data
+func (s *ProjectService) CreateProject(userID string, formData repo.FormData) (*database.Project, error) {
 	if validationErrors := s.ValidateFormData(formData); len(validationErrors) > 0 {
 		return nil, fmt.Errorf("validation failed: %s", FormatValidationErrors(validationErrors))
 	}
-
-	// Check user limits (freemium enforcement)
 	if err := s.CheckUserLimit(userID); err != nil {
 		return nil, err
 	}
-
-	// Create project in database
 	project, err := s.projectRepo.CreateProject(userID, formData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create project: %w", err)
 	}
-
 	return project, nil
 }
 
-func FormatValidationErrors(errors []ValidationError) string {
-	if len(errors) == 0 {
-		return ""
+func FormatValidationErrors(errs []ValidationError) string {
+	msgs := make([]string, len(errs))
+	for i, e := range errs {
+		msgs[i] = e.Message
 	}
-
-	messages := make([]string, len(errors))
-	for i, err := range errors {
-		messages[i] = err.Message
-	}
-	return strings.Join(messages, "; ")
+	return strings.Join(msgs, "; ")
 }

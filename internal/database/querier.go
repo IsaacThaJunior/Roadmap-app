@@ -11,7 +11,11 @@ import (
 )
 
 type Querier interface {
+	ClaimGuestRoadmap(ctx context.Context, arg ClaimGuestRoadmapParams) error
 	CountProjectsByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
+	CreateGuestRoadmap(ctx context.Context, arg CreateGuestRoadmapParams) (GuestRoadmap, error)
+	// guest.sql
+	CreateGuestSession(ctx context.Context, arg CreateGuestSessionParams) (GuestSession, error)
 	// messages.sql
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	// projects.sql
@@ -20,6 +24,10 @@ type Querier interface {
 	CreateRoadmap(ctx context.Context, arg CreateRoadmapParams) (Roadmap, error)
 	// users.sql
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteExpiredGuestRoadmaps(ctx context.Context) error
+	DeleteExpiredGuestSessions(ctx context.Context) error
+	GetGuestRoadmapBySessionToken(ctx context.Context, sessionToken string) (GuestRoadmap, error)
+	GetGuestSession(ctx context.Context, sessionToken string) (GuestSession, error)
 	GetMessagesByRoadmapID(ctx context.Context, roadmapID uuid.UUID) ([]Message, error)
 	GetProjectByID(ctx context.Context, id uuid.UUID) (Project, error)
 	GetProjectsByUserID(ctx context.Context, userID uuid.UUID) ([]Project, error)
@@ -28,6 +36,7 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	IncrementSessionCount(ctx context.Context, id uuid.UUID) error
+	MarkGuestRoadmapGenerated(ctx context.Context, sessionToken string) error
 	UpdateUserPlan(ctx context.Context, arg UpdateUserPlanParams) error
 }
 

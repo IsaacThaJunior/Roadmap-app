@@ -49,7 +49,9 @@ func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthH
 			r.Post("/projects", projectHandler.SubmitProject)
 			r.Get("/projects", projectHandler.GetUserProjects)
 			r.Get("/projects/{projectID}/roadmap", projectHandler.GetRoadmap)
-			r.Post("/chat", conversationHandler.AskQuestion)
+			r.Get("/roadmaps/{roadmapID}/messages", conversationHandler.GetConversationHistory)
+			r.Post("/roadmaps/{roadmapID}/messages", conversationHandler.AskQuestion)
+			r.Post("/roadmaps/{roadmapID}/stream", conversationHandler.AskQuestionStream)
 		})
 	})
 
@@ -85,7 +87,7 @@ func run() error {
 	projectService := service.NewProjectService(projectRepo, authRepo)
 	aiService := service.NewAIService(cfg.AIAPIKey)
 	roadmapService := service.NewRoadmapService(roadmapRepo, projectRepo, aiService)
-	conversationService := service.NewConversationService(messageRepo, roadmapRepo, authRepo, aiService)
+	conversationService := service.NewConversationService(messageRepo, roadmapRepo, projectRepo, authRepo, aiService)
 
 	authHandler := handlers.NewAuthHandler(authRepo, svcHandler)
 	projectHandler := handlers.NewProjectHandler(projectService, projectRepo, roadmapService)
