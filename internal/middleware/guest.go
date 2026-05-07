@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -47,34 +48,89 @@ func SetGuestSessionCookie(w http.ResponseWriter, token string) {
 	})
 }
 
+// ClearGuestSessionCookie removes the guest session cookie after a successful claim.
+func ClearGuestSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     GuestSessionCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+}
+
+// GuestClientIP is the canonical IP extractor for the guest rate limiter and
+// session creation — reuses the same logic as the httprate key function.
+func GuestClientIP(r *http.Request) string {
+	return clientIP(r)
+}
+
 // GuestIPRateLimiter limits the guest generation endpoint to 3 requests per
-// 15 minutes per IP. This is the outermost abuse barrier before any DB work.
+// 15 minutes per IP (or per /64 subnet for IPv6).
+//
+// The limiter is in-memory: counters reset on restart and are not shared
+// across multiple server instances. Sufficient for a single-server deploy;
+// swap the store for Redis if you scale horizontally.
 func GuestIPRateLimiter() func(http.Handler) http.Handler {
 	return httprate.Limit(
 		3,
 		15*time.Minute,
 		httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
-			return realIP(r), nil
+			return rateLimitKey(r), nil
 		}),
 	)
 }
 
-// realIP extracts the client IP, honouring X-Forwarded-For behind a proxy.
-func realIP(r *http.Request) string {
+// rateLimitKey returns the string used as the rate-limit bucket key.
+// IPv4 → plain address. IPv6 → /64 prefix (covers the whole subnet a single
+// ISP customer typically owns, preventing address-cycling abuse).
+func rateLimitKey(r *http.Request) string {
+	ip := clientIP(r)
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return ip // unparseable — use as-is, still better than nothing
+	}
+	if parsed.To4() != nil {
+		return parsed.String() // plain IPv4
+	}
+	// IPv6: mask to /64 so the entire subnet shares one bucket.
+	_, subnet, err := net.ParseCIDR(parsed.String() + "/64")
+	if err != nil {
+		return parsed.String()
+	}
+	return subnet.String()
+}
+
+// clientIP extracts the real client IP address.
+//
+// Trust order:
+//  1. X-Forwarded-For rightmost entry — the IP added by the nearest trusted
+//     proxy. Rightmost is correct: the client controls any entries it prepends,
+//     so only what the proxy appended is trustworthy.
+//  2. X-Real-IP — set by nginx as a single trusted value.
+//  3. RemoteAddr — used directly when the app is not behind a proxy.
+//
+// If you run without any reverse proxy, set TRUST_PROXY=false in your env and
+// use RemoteAddr only, so clients cannot spoof their IP via headers.
+func clientIP(r *http.Request) string {
 	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		// Take the first (leftmost) address — that's the original client.
-		if idx := strings.IndexByte(fwd, ','); idx != -1 {
-			return strings.TrimSpace(fwd[:idx])
+		// Split on commas; take the rightmost non-empty entry.
+		parts := strings.Split(fwd, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			if candidate != "" {
+				return candidate
+			}
 		}
-		return strings.TrimSpace(fwd)
 	}
-	if fwd := r.Header.Get("X-Real-Ip"); fwd != "" {
-		return fwd
+	if xri := r.Header.Get("X-Real-Ip"); xri != "" {
+		return strings.TrimSpace(xri)
 	}
-	// Strip port from RemoteAddr.
-	addr := r.RemoteAddr
-	if idx := strings.LastIndexByte(addr, ':'); idx != -1 {
-		return addr[:idx]
+	// net.SplitHostPort handles both "1.2.3.4:port" and "[::1]:port".
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	return addr
+	return host
 }

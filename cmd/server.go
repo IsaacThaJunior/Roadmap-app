@@ -26,7 +26,7 @@ import (
 	"github.com/roadmap/pkg"
 )
 
-func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler, projectHandler *handlers.ProjectHandler, conversationHandler *handlers.ConversationHandler) http.Handler {
+func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler, projectHandler *handlers.ProjectHandler, conversationHandler *handlers.ConversationHandler, guestHandler *handlers.GuestHandler) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(midware.RequestLogger(logger))
@@ -43,6 +43,16 @@ func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthH
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/register", authHandler.Register)
 		r.Post("/auth/login", authHandler.Login)
+
+		// Guest routes — no JWT required, IP rate limited + per-session DB limit.
+		r.Group(func(r chi.Router) {
+			r.Use(midware.AllowAnon)
+			r.With(midware.GuestIPRateLimiter()).Post("/guest/roadmap", guestHandler.GenerateRoadmap)
+		})
+
+		// Claim requires a JWT (user just registered) but is outside the main auth group
+		// so the guest cookie is still readable when the handler clears it.
+		r.With(midware.RequireAuth(cfg.JWTSecret)).Post("/guest/claim", guestHandler.ClaimRoadmap)
 
 		r.Group(func(r chi.Router) {
 			r.Use(midware.RequireAuth(cfg.JWTSecret))
@@ -82,20 +92,34 @@ func run() error {
 	projectRepo := repo.NewProject(queries)
 	roadmapRepo := repo.NewRoadmapRepo(queries)
 	messageRepo := repo.NewMessageRepo(queries)
+	guestRepo := repo.NewGuestRepo(queries)
 
 	svcHandler := service.NewHandler(cfg.JWTSecret)
 	projectService := service.NewProjectService(projectRepo, authRepo)
 	aiService := service.NewAIService(cfg.AIAPIKey)
 	roadmapService := service.NewRoadmapService(roadmapRepo, projectRepo, aiService)
 	conversationService := service.NewConversationService(messageRepo, roadmapRepo, projectRepo, authRepo, aiService)
+	guestService := service.NewGuestService(guestRepo, aiService, projectRepo, roadmapRepo)
 
 	authHandler := handlers.NewAuthHandler(authRepo, svcHandler)
 	projectHandler := handlers.NewProjectHandler(projectService, projectRepo, roadmapService)
 	conversationHandler := handlers.NewConversationHandler(conversationService)
+	guestHandler := handlers.NewGuestHandler(guestService)
+
+	// Run expired guest session/roadmap cleanup once per day in the background.
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			if err := guestRepo.CleanupExpired(); err != nil {
+				logger.Error("guest cleanup failed", "error", err)
+			}
+		}
+	}()
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      newServer(cfg, logger, authHandler, projectHandler, conversationHandler),
+		Handler:      newServer(cfg, logger, authHandler, projectHandler, conversationHandler, guestHandler),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  time.Minute,

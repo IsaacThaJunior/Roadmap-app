@@ -223,6 +223,21 @@ func TestStreamFollowUp_Forbidden(t *testing.T) {
 	}
 }
 
+func TestStreamFollowUp_FreePlanRejected(t *testing.T) {
+	ownerID := uuid.New()
+	svc := newConvSvc(
+		&mockMessageStorer{},
+		&mockRoadmapFetcher{roadmap: &database.Roadmap{ProjectID: uuid.New(), Structure: validRoadmapBytes()}},
+		&mockProjectFetcher{project: &database.Project{UserID: ownerID}},
+		&mockPlanProvider{plan: "free"},
+		&mockFollowUpAI{},
+	)
+	err := svc.StreamFollowUp(context.Background(), ownerID, "rm-id", "q", func(string) {})
+	if !errors.Is(err, ErrProFeatureRequired) {
+		t.Errorf("expected ErrProFeatureRequired, got %v", err)
+	}
+}
+
 func TestStreamFollowUp_Success_DeliversChunks(t *testing.T) {
 	ownerID := uuid.New()
 	msgStore := &mockMessageStorer{}
@@ -230,7 +245,7 @@ func TestStreamFollowUp_Success_DeliversChunks(t *testing.T) {
 		msgStore,
 		&mockRoadmapFetcher{roadmap: &database.Roadmap{ProjectID: uuid.New(), Structure: validRoadmapBytes()}},
 		&mockProjectFetcher{project: &database.Project{UserID: ownerID}},
-		&mockPlanProvider{plan: "free"},
+		&mockPlanProvider{plan: "pro"},
 		&mockFollowUpAI{streamChunks: []string{"chunk1", "chunk2"}},
 	)
 

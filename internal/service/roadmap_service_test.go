@@ -133,7 +133,7 @@ func TestGenerateAndSaveRoadmap_Success(t *testing.T) {
 		&mockProjectGetter{},
 		&mockRoadmapAI{roadmap: generated},
 	)
-	saved, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", repo.FormData{})
+	saved, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", repo.FormData{}, "free")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
