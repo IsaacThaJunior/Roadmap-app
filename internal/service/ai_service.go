@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/roadmap/internal/logctx"
 	"github.com/roadmap/internal/repo"
 )
 
@@ -252,7 +254,7 @@ func (a *AIService) BuildFollowUpPrompt(roadmap *Roadmap, history []Conversation
 			if msg.Role == "assistant" {
 				role = "You (Advisor)"
 			}
-			sb.WriteString(fmt.Sprintf("%s: %s\n\n", role, msg.Content))
+			fmt.Fprintf(&sb, "%s: %s\n\n", role, msg.Content)
 		}
 	}
 
@@ -295,6 +297,7 @@ func (a *AIService) makeRequest(ctx context.Context, body anthropicRequest) (str
 	req.Header.Set("x-api-key", a.apiKey)
 	req.Header.Set("anthropic-version", anthropicVersion)
 
+	aiStart := time.Now()
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("request to Anthropic failed: %w", err)
@@ -309,6 +312,7 @@ func (a *AIService) makeRequest(ctx context.Context, body anthropicRequest) (str
 	if err := json.NewDecoder(resp.Body).Decode(&aiResp); err != nil {
 		return "", fmt.Errorf("failed to decode Anthropic response: %w", err)
 	}
+	logctx.Get(ctx).SetAIDuration(time.Since(aiStart))
 
 	if len(aiResp.Content) == 0 {
 		return "", fmt.Errorf("Anthropic returned an empty response")
@@ -346,6 +350,7 @@ func (a *AIService) makeStreamingRequest(ctx context.Context, body anthropicRequ
 	req.Header.Set("x-api-key", a.apiKey)
 	req.Header.Set("anthropic-version", anthropicVersion)
 
+	aiStart := time.Now()
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("streaming request to Anthropic failed: %w", err)
@@ -379,6 +384,7 @@ func (a *AIService) makeStreamingRequest(ctx context.Context, body anthropicRequ
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("error reading stream: %w", err)
 	}
+	logctx.Get(ctx).SetAIDuration(time.Since(aiStart))
 
 	return fullText.String(), nil
 }

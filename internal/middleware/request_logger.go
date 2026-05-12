@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -8,10 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/roadmap/internal/logctx"
 )
 
 const TraceIDKey contextKey = "trace_id"
+
+// slowRequestThreshold is the duration above which a request is logged at Warn
+// rather than Info. AI calls regularly take 5–15 s, so 3 s is the right floor.
+const slowRequestThreshold = 3 * time.Second
 
 type spyReadCloser struct {
 	io.ReadCloser
@@ -62,11 +69,27 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			attrs := []any{
 				"method", r.Method,
 				"path", r.URL.Path,
-				"client_ip", redactIP(r.RemoteAddr),
-				slog.Duration("duration", duration),
+				"client_ip", redactIP(clientIP(r)),
+				"duration", formatDuration(duration),
 				"request_body_bytes", spyReader.bytesRead,
 				"response_status", spyWriter.statusCode,
 				"response_body_bytes", spyWriter.bytesWritten,
+			}
+
+			// Normalized route pattern — /projects/{projectID}/roadmap instead of the UUID.
+			if rctx := chi.RouteContext(r.Context()); rctx != nil {
+				if pattern := rctx.RoutePattern(); pattern != "" {
+					attrs = append(attrs, "route", pattern)
+				}
+			}
+
+			// Per-request ID injected by chi's RequestID middleware — use for log correlation.
+			if reqID := chimiddleware.GetReqID(r.Context()); reqID != "" {
+				attrs = append(attrs, "request_id", reqID)
+			}
+
+			if ua := r.UserAgent(); ua != "" {
+				attrs = append(attrs, "user_agent", ua)
 			}
 
 			if traceID, ok := r.Context().Value(TraceIDKey).(string); ok && traceID != "" {
@@ -81,13 +104,30 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			if lc.RoadmapID != nil {
 				attrs = append(attrs, "roadmap_id", lc.RoadmapID.String())
 			}
+			if lc.Plan != "" {
+				attrs = append(attrs, "plan", lc.Plan)
+			}
+			if lc.AIDurationMs > 0 {
+				attrs = append(attrs, "ai_duration_ms", lc.AIDurationMs)
+			}
 			if lc.Error != nil {
 				attrs = append(attrs, "error", lc.Error)
 			}
 
-			logger.Info("request completed", attrs...)
+			if duration > slowRequestThreshold {
+				logger.Warn("slow request", attrs...)
+			} else {
+				logger.Info("request completed", attrs...)
+			}
 		})
 	}
+}
+
+func formatDuration(d time.Duration) string {
+	if d < time.Second {
+		return fmt.Sprintf("%.2fms", float64(d)/float64(time.Millisecond))
+	}
+	return fmt.Sprintf("%.2fs", d.Seconds())
 }
 
 func redactIP(address string) string {

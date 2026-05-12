@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
 	"github.com/lmittmann/tint"
 	"github.com/mattn/go-isatty"
 	pkgerr "github.com/pkg/errors"
@@ -29,10 +31,17 @@ import (
 func newServer(cfg *pkg.Config, logger *slog.Logger, authHandler *handlers.AuthHandler, projectHandler *handlers.ProjectHandler, conversationHandler *handlers.ConversationHandler, guestHandler *handlers.GuestHandler) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(midware.RequestLogger(logger))
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:5173"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+		AllowCredentials: true,
+		MaxAge:           300,
+	}))
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
+	r.Use(midware.RequestLogger(logger))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 
@@ -216,7 +225,28 @@ func errorAttrs(err error) []slog.Attr {
 
 	var stackErr stackTracer
 	if errors.As(err, &stackErr) {
-		attrs = append(attrs, slog.String("stack_trace", fmt.Sprintf("%+v", stackErr.StackTrace())))
+		if filtered := filterStack(fmt.Sprintf("%+v", stackErr.StackTrace())); filtered != "" {
+			attrs = append(attrs, slog.String("stack_trace", filtered))
+		}
 	}
 	return attrs
+}
+
+// filterStack keeps only frames that belong to this module, dropping stdlib,
+// chi, pgx, and other dependency frames that add noise without adding context.
+func filterStack(full string) string {
+	var kept []string
+	lines := strings.Split(full, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "github.com/roadmap/") || strings.HasPrefix(trimmed, "main.") {
+			kept = append(kept, line)
+			if i+1 < len(lines) {
+				i++
+				kept = append(kept, lines[i])
+			}
+		}
+	}
+	return strings.Join(kept, "\n")
 }

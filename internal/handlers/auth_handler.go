@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -64,7 +63,6 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
-	log.Print(hashedPassword)
 
 	user, err := a.authRepo.CreateUser(params.Email, hashedPassword)
 	if err != nil {

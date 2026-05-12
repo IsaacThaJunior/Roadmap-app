@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
+	"github.com/roadmap/internal/logctx"
 )
 
 const FreeFollowUpLimit = 5
@@ -138,6 +139,7 @@ func (s *ConversationService) AskFollowUp(ctx context.Context, userID uuid.UUID,
 	if err != nil {
 		return "", err
 	}
+	logctx.Get(ctx).SetPlan(p.plan)
 
 	answer, err := s.aiService.SendFollowUp(ctx, p.roadmap, p.history, question)
 	if err != nil {
@@ -161,6 +163,7 @@ func (s *ConversationService) StreamFollowUp(ctx context.Context, userID uuid.UU
 	if err != nil {
 		return err
 	}
+	logctx.Get(ctx).SetPlan(p.plan)
 	if p.plan != "pro" {
 		return ErrProFeatureRequired
 	}

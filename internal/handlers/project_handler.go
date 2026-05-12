@@ -86,6 +86,7 @@ func (h *ProjectHandler) SubmitProject(w http.ResponseWriter, r *http.Request) {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
 	}
+	lc.SetPlan(plan)
 
 	savedRoadmap, err := h.roadmapSvc.GenerateAndSaveRoadmap(ctx, project.ID.String(), formData, plan)
 	if err != nil {

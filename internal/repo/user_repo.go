@@ -29,6 +29,7 @@ func (a *AuthRepo) CreateUser(email, hashedPassword string) (*database.User, err
 		ID:             uuid.New(),
 		Email:          email,
 		HashedPassword: hashedPassword,
+		Plan:           "free",
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
