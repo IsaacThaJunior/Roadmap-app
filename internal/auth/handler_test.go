@@ -1,4 +1,4 @@
-package handlers
+package auth
 
 import (
 	"bytes"
@@ -11,8 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
 )
-
-// ---- mocks ----
 
 type mockUserStorer struct {
 	user      *database.User
@@ -36,8 +34,6 @@ func (m *mockTokenIssuer) GenerateJWT(_ uuid.UUID) (string, error) {
 	return m.token, m.err
 }
 
-// ---- helper ----
-
 func newRequest(method, path string, body any) *http.Request {
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
@@ -51,13 +47,10 @@ func record(handler http.HandlerFunc, r *http.Request) *httptest.ResponseRecorde
 	return w
 }
 
-// ---- Register ----
-
 func TestRegister_MissingCredentials(t *testing.T) {
 	h := NewAuthHandler(&mockUserStorer{}, &mockTokenIssuer{token: "tok"})
 	w := record(h.Register, newRequest(http.MethodPost, "/auth/register", map[string]string{
 		"email": "a@b.com",
-		// password missing
 	}))
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("got %d, want %d", w.Code, http.StatusBadRequest)
@@ -99,8 +92,6 @@ func TestRegister_Success(t *testing.T) {
 	}
 }
 
-// ---- Login ----
-
 func TestLogin_MissingCredentials(t *testing.T) {
 	h := NewAuthHandler(&mockUserStorer{}, &mockTokenIssuer{})
 	w := record(h.Login, newRequest(http.MethodPost, "/auth/login", map[string]string{
@@ -125,9 +116,7 @@ func TestLogin_UserNotFound(t *testing.T) {
 }
 
 func TestLogin_WrongPassword(t *testing.T) {
-	// bcrypt hash of "correct" — we store a real hash so CheckPassword works
 	h := NewAuthHandler(
-		// HashedPassword that does NOT match "wrong"
 		&mockUserStorer{user: &database.User{Email: "a@b.com", HashedPassword: "$2a$10$invaliddontmatch"}},
 		&mockTokenIssuer{},
 	)
@@ -140,8 +129,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 }
 
 func TestLogin_Success(t *testing.T) {
-	// Use a real bcrypt hash of "secret" so CheckPassword passes
-	hashedPw := "$2a$10$djA/WEBtodT.k999flebjOcsYQ4METdG2whYHlW.SS9i.6ly0IxLS" // bcrypt("secret")
+	hashedPw := "$2a$10$djA/WEBtodT.k999flebjOcsYQ4METdG2whYHlW.SS9i.6ly0IxLS"
 	uid := uuid.New()
 	h := NewAuthHandler(
 		&mockUserStorer{user: &database.User{ID: uid, Email: "a@b.com", HashedPassword: hashedPw}},

@@ -1,4 +1,4 @@
-package middleware
+package auth
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/sender"
-	"github.com/roadmap/internal/service"
 )
 
 type contextKey string
@@ -20,8 +19,6 @@ func UserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	return id, ok
 }
 
-// ContextWithUserID injects a userID into a context. Used in tests to simulate
-// the value set by RequireAuth middleware.
 func ContextWithUserID(ctx context.Context, id uuid.UUID) context.Context {
 	return context.WithValue(ctx, userIDContextKey, id)
 }
@@ -41,7 +38,7 @@ func RequireAuth(tokenSecret string) func(http.Handler) http.Handler {
 				return
 			}
 
-			userID, err := service.ValidateJWT(tokenString, tokenSecret)
+			userID, err := ValidateJWT(tokenString, tokenSecret)
 			if err != nil {
 				sender.RespondWithError(r.Context(), w, http.StatusUnauthorized, err)
 				return

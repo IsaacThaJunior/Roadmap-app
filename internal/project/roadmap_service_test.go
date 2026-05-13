@@ -1,4 +1,4 @@
-package service
+package project
 
 import (
 	"context"
@@ -8,10 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
 )
-
-// ---- mocks ----
 
 type mockRoadmapPersister struct {
 	saved    *database.Roadmap
@@ -24,9 +22,9 @@ func (m *mockRoadmapPersister) CreateRoadmap(_ string, structure []byte) (*datab
 	if m.saveErr != nil {
 		return nil, m.saveErr
 	}
-	r := &database.Roadmap{Structure: structure}
-	return r, nil
+	return &database.Roadmap{Structure: structure}, nil
 }
+
 func (m *mockRoadmapPersister) GetRoadmapByProjectID(_ string) (*database.Roadmap, error) {
 	return m.fetched, m.fetchErr
 }
@@ -41,19 +39,17 @@ func (m *mockProjectGetter) GetProjectByID(_ string) (*database.Project, error) 
 }
 
 type mockRoadmapAI struct {
-	roadmap *Roadmap
+	roadmap *domain.Roadmap
 	err     error
 }
 
-func (m *mockRoadmapAI) GenerateRoadmap(_ context.Context, _ repo.FormData) (*Roadmap, error) {
+func (m *mockRoadmapAI) GenerateRoadmap(_ context.Context, _ domain.FormData) (*domain.Roadmap, error) {
 	return m.roadmap, m.err
 }
 
-func (m *mockRoadmapAI) GenerateProRoadmap(_ context.Context, _ repo.FormData) (*Roadmap, error) {
+func (m *mockRoadmapAI) GenerateProRoadmap(_ context.Context, _ domain.FormData) (*domain.Roadmap, error) {
 	return m.roadmap, m.err
 }
-
-// ---- GetRoadmap ----
 
 func TestGetRoadmap_ProjectNotFound(t *testing.T) {
 	svc := NewRoadmapService(
@@ -75,7 +71,7 @@ func TestGetRoadmap_Forbidden(t *testing.T) {
 		&mockProjectGetter{project: project},
 		&mockRoadmapAI{},
 	)
-	requester := uuid.New() // different user
+	requester := uuid.New()
 	_, err := svc.GetRoadmap(context.Background(), "proj-id", requester)
 	if !errors.Is(err, ErrRoadmapForbidden) {
 		t.Errorf("expected ErrRoadmapForbidden, got %v", err)
@@ -100,15 +96,13 @@ func TestGetRoadmap_Success(t *testing.T) {
 	}
 }
 
-// ---- GenerateAndSaveRoadmap ----
-
 func TestGenerateAndSaveRoadmap_AIError(t *testing.T) {
 	svc := NewRoadmapService(
 		&mockRoadmapPersister{},
 		&mockProjectGetter{},
 		&mockRoadmapAI{err: errors.New("AI unavailable")},
 	)
-	_, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", repo.FormData{}, "free")
+	_, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", domain.FormData{}, "free")
 	if err == nil {
 		t.Fatal("expected AI error, got nil")
 	}
@@ -118,26 +112,26 @@ func TestGenerateAndSaveRoadmap_SaveError(t *testing.T) {
 	svc := NewRoadmapService(
 		&mockRoadmapPersister{saveErr: errors.New("db down")},
 		&mockProjectGetter{},
-		&mockRoadmapAI{roadmap: &Roadmap{Title: "T"}},
+		&mockRoadmapAI{roadmap: &domain.Roadmap{Title: "T"}},
 	)
-	_, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", repo.FormData{}, "free")
+	_, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", domain.FormData{}, "free")
 	if err == nil {
 		t.Fatal("expected save error, got nil")
 	}
 }
 
 func TestGenerateAndSaveRoadmap_Success(t *testing.T) {
-	generated := &Roadmap{Title: "My Roadmap", Overview: "overview", Phases: []RoadmapPhase{}}
+	generated := &domain.Roadmap{Title: "My Roadmap", Overview: "overview", Phases: []domain.RoadmapPhase{}}
 	svc := NewRoadmapService(
 		&mockRoadmapPersister{},
 		&mockProjectGetter{},
 		&mockRoadmapAI{roadmap: generated},
 	)
-	saved, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", repo.FormData{}, "free")
+	saved, err := svc.GenerateAndSaveRoadmap(context.Background(), "proj-id", domain.FormData{}, "free")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	var got Roadmap
+	var got domain.Roadmap
 	if err := json.Unmarshal(saved.Structure, &got); err != nil {
 		t.Fatalf("structure is not valid JSON: %v", err)
 	}

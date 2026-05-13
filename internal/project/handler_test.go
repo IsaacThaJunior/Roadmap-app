@@ -1,29 +1,29 @@
-package handlers
+package project
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/roadmap/internal/auth"
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/middleware"
-	"github.com/roadmap/internal/repo"
-	"github.com/roadmap/internal/service"
+	"github.com/roadmap/internal/domain"
 )
 
-// ---- mocks ----
-
 type mockProjectCreatorSvc struct {
-	project  *database.Project
-	err      error
-	plan     string
-	planErr  error
+	project *database.Project
+	err     error
+	plan    string
+	planErr error
 }
 
-func (m *mockProjectCreatorSvc) CreateProject(_ string, _ repo.FormData) (*database.Project, error) {
+func (m *mockProjectCreatorSvc) CreateProject(_ string, _ domain.FormData) (*database.Project, error) {
 	return m.project, m.err
 }
 
@@ -41,12 +41,12 @@ func (m *mockProjectQuerierRepo) GetProjectsByUserID(_ string) ([]database.Proje
 }
 
 type mockRoadmapSvc struct {
-	roadmap    *database.Roadmap
+	roadmap     *database.Roadmap
 	generateErr error
-	getErr     error
+	getErr      error
 }
 
-func (m *mockRoadmapSvc) GenerateAndSaveRoadmap(_ context.Context, _ string, _ repo.FormData, _ string) (*database.Roadmap, error) {
+func (m *mockRoadmapSvc) GenerateAndSaveRoadmap(_ context.Context, _ string, _ domain.FormData, _ string) (*database.Roadmap, error) {
 	return m.roadmap, m.generateErr
 }
 
@@ -54,11 +54,22 @@ func (m *mockRoadmapSvc) GetRoadmap(_ context.Context, _ string, _ uuid.UUID) (*
 	return m.roadmap, m.getErr
 }
 
-// ---- helpers ----
+func newRequest(method, path string, body any) *http.Request {
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest(method, path, bytes.NewReader(b))
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func record(handler http.HandlerFunc, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	handler(w, r)
+	return w
+}
 
 func newAuthRequest(method, path string, body any, userID uuid.UUID) *http.Request {
 	r := newRequest(method, path, body)
-	ctx := middleware.ContextWithUserID(r.Context(), userID)
+	ctx := auth.ContextWithUserID(r.Context(), userID)
 	return r.WithContext(ctx)
 }
 
@@ -71,8 +82,6 @@ func withChiParam(r *http.Request, key, val string) *http.Request {
 func newProjectHandler(pSvc projectCreatorSvc, pRepo projectQuerierRepo, rSvc roadmapSvc) *ProjectHandler {
 	return NewProjectHandler(pSvc, pRepo, rSvc)
 }
-
-// ---- SubmitProject ----
 
 func TestSubmitProject_MissingAuth(t *testing.T) {
 	h := newProjectHandler(&mockProjectCreatorSvc{}, &mockProjectQuerierRepo{}, &mockRoadmapSvc{})
@@ -105,7 +114,7 @@ func TestSubmitProject_GenerateRoadmapError(t *testing.T) {
 		&mockProjectQuerierRepo{},
 		&mockRoadmapSvc{generateErr: errors.New("AI unavailable")},
 	)
-	w := record(h.SubmitProject, newAuthRequest(http.MethodPost, "/projects", repo.FormData{
+	w := record(h.SubmitProject, newAuthRequest(http.MethodPost, "/projects", domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "a todo app",
 	}, uid))
 	if w.Code != http.StatusInternalServerError {
@@ -122,15 +131,13 @@ func TestSubmitProject_Success(t *testing.T) {
 		&mockProjectQuerierRepo{},
 		&mockRoadmapSvc{roadmap: roadmap},
 	)
-	w := record(h.SubmitProject, newAuthRequest(http.MethodPost, "/projects", repo.FormData{
+	w := record(h.SubmitProject, newAuthRequest(http.MethodPost, "/projects", domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "a todo app",
 	}, uid))
 	if w.Code != http.StatusCreated {
 		t.Errorf("got %d, want %d — body: %s", w.Code, http.StatusCreated, w.Body.String())
 	}
 }
-
-// ---- GetRoadmap ----
 
 func TestGetRoadmap_MissingAuth(t *testing.T) {
 	h := newProjectHandler(&mockProjectCreatorSvc{}, &mockProjectQuerierRepo{}, &mockRoadmapSvc{})
@@ -141,12 +148,12 @@ func TestGetRoadmap_MissingAuth(t *testing.T) {
 	}
 }
 
-func TestGetRoadmap_Forbidden(t *testing.T) {
+func TestHandlerGetRoadmap_Forbidden(t *testing.T) {
 	uid := uuid.New()
 	h := newProjectHandler(
 		&mockProjectCreatorSvc{},
 		&mockProjectQuerierRepo{},
-		&mockRoadmapSvc{getErr: service.ErrRoadmapForbidden},
+		&mockRoadmapSvc{getErr: ErrRoadmapForbidden},
 	)
 	r := withChiParam(
 		newAuthRequest(http.MethodGet, "/projects/proj-123/roadmap", nil, uid),
@@ -158,7 +165,7 @@ func TestGetRoadmap_Forbidden(t *testing.T) {
 	}
 }
 
-func TestGetRoadmap_Success(t *testing.T) {
+func TestHandlerGetRoadmap_Success(t *testing.T) {
 	uid := uuid.New()
 	roadmap := &database.Roadmap{ID: uuid.New(), ProjectID: uuid.New(), Structure: []byte(`{}`)}
 	h := newProjectHandler(
@@ -175,8 +182,6 @@ func TestGetRoadmap_Success(t *testing.T) {
 		t.Errorf("got %d, want %d — body: %s", w.Code, http.StatusOK, w.Body.String())
 	}
 }
-
-// ---- GetUserProjects ----
 
 func TestGetUserProjects_MissingAuth(t *testing.T) {
 	h := newProjectHandler(&mockProjectCreatorSvc{}, &mockProjectQuerierRepo{}, &mockRoadmapSvc{})

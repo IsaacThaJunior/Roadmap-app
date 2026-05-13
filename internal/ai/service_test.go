@@ -1,4 +1,4 @@
-package service
+package ai
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
 )
 
 func newTestAIService(server *httptest.Server) *AIService {
@@ -43,11 +43,9 @@ func anthropicSSEHandler(chunks []string) http.HandlerFunc {
 	}
 }
 
-// ---- BuildRoadmapPrompt ----
-
 func TestBuildRoadmapPrompt_ContainsFormData(t *testing.T) {
 	svc := &AIService{}
-	formData := repo.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "a todo list app"}
+	formData := domain.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "a todo list app"}
 	prompt := svc.BuildRoadmapPrompt(formData)
 
 	for _, want := range []string{"web", "beginner", "a todo list app", "Do NOT", "JSON"} {
@@ -59,7 +57,7 @@ func TestBuildRoadmapPrompt_ContainsFormData(t *testing.T) {
 
 func TestBuildRoadmapPrompt_ContainsHierarchySchema(t *testing.T) {
 	svc := &AIService{}
-	prompt := svc.BuildRoadmapPrompt(repo.FormData{AppType: "mobile", ExperienceLevel: "advanced", Description: "a fitness tracking app"})
+	prompt := svc.BuildRoadmapPrompt(domain.FormData{AppType: "mobile", ExperienceLevel: "advanced", Description: "a fitness tracking app"})
 	for _, field := range []string{"phases", "features", "functions", "title", "overview"} {
 		if !strings.Contains(prompt, field) {
 			t.Errorf("prompt missing JSON field %q", field)
@@ -67,12 +65,10 @@ func TestBuildRoadmapPrompt_ContainsHierarchySchema(t *testing.T) {
 	}
 }
 
-// ---- BuildFollowUpPrompt ----
-
 func TestBuildFollowUpPrompt_EmbeddsRoadmapAndHistory(t *testing.T) {
 	svc := &AIService{}
-	roadmap := &Roadmap{Title: "My Roadmap", Overview: "test overview"}
-	history := []ConversationMessage{
+	roadmap := &domain.Roadmap{Title: "My Roadmap", Overview: "test overview"}
+	history := []domain.ConversationMessage{
 		{Role: "user", Content: "What is phase 1?"},
 		{Role: "assistant", Content: "Phase 1 is setup."},
 	}
@@ -87,13 +83,11 @@ func TestBuildFollowUpPrompt_EmbeddsRoadmapAndHistory(t *testing.T) {
 
 func TestBuildFollowUpPrompt_EmptyHistory(t *testing.T) {
 	svc := &AIService{}
-	prompt := svc.BuildFollowUpPrompt(&Roadmap{Title: "R"}, nil, "question")
+	prompt := svc.BuildFollowUpPrompt(&domain.Roadmap{Title: "R"}, nil, "question")
 	if !strings.Contains(prompt, "question") {
 		t.Error("prompt missing question")
 	}
 }
-
-// ---- GenerateRoadmap ----
 
 func TestGenerateRoadmap_Success(t *testing.T) {
 	roadmapJSON := `{"title":"Test","overview":"overview","phases":[]}`
@@ -103,16 +97,12 @@ func TestGenerateRoadmap_Success(t *testing.T) {
 	defer srv.Close()
 
 	svc := newTestAIService(srv)
-	// Override URL to point at test server
 	origURL := anthropicAPIURL
-	// We can't override the const, so we'll validate via a custom client approach.
-	// Instead test via the exported method directly with a server that returns valid JSON.
 	_ = origURL
 
-	// Use a custom transport that redirects to the test server.
 	svc.client = &http.Client{Transport: &redirectTransport{target: srv.URL}}
 
-	roadmap, err := svc.GenerateRoadmap(context.Background(), repo.FormData{
+	roadmap, err := svc.GenerateRoadmap(context.Background(), domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "a simple blog",
 	})
 	if err != nil {
@@ -132,7 +122,7 @@ func TestGenerateRoadmap_APIError(t *testing.T) {
 	svc := newTestAIService(srv)
 	svc.client = &http.Client{Transport: &redirectTransport{target: srv.URL}}
 
-	_, err := svc.GenerateRoadmap(context.Background(), repo.FormData{
+	_, err := svc.GenerateRoadmap(context.Background(), domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "desc",
 	})
 	if err == nil {
@@ -147,15 +137,13 @@ func TestGenerateRoadmap_InvalidJSON(t *testing.T) {
 	svc := newTestAIService(srv)
 	svc.client = &http.Client{Transport: &redirectTransport{target: srv.URL}}
 
-	_, err := svc.GenerateRoadmap(context.Background(), repo.FormData{
+	_, err := svc.GenerateRoadmap(context.Background(), domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "desc",
 	})
 	if err == nil {
 		t.Fatal("expected error for invalid JSON, got nil")
 	}
 }
-
-// ---- SendFollowUp ----
 
 func TestSendFollowUp_Success(t *testing.T) {
 	srv := httptest.NewServer(anthropicOKHandler(`{"content":[{"text":"great question!"}]}`))
@@ -164,7 +152,7 @@ func TestSendFollowUp_Success(t *testing.T) {
 	svc := newTestAIService(srv)
 	svc.client = &http.Client{Transport: &redirectTransport{target: srv.URL}}
 
-	answer, err := svc.SendFollowUp(context.Background(), &Roadmap{Title: "R"}, nil, "question")
+	answer, err := svc.SendFollowUp(context.Background(), &domain.Roadmap{Title: "R"}, nil, "question")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -172,8 +160,6 @@ func TestSendFollowUp_Success(t *testing.T) {
 		t.Errorf("got %q, want %q", answer, "great question!")
 	}
 }
-
-// ---- StreamFollowUp ----
 
 func TestStreamFollowUp_Success(t *testing.T) {
 	chunks := []string{"Hello", " world", "!"}
@@ -184,7 +170,7 @@ func TestStreamFollowUp_Success(t *testing.T) {
 	svc.client = &http.Client{Transport: &redirectTransport{target: srv.URL}}
 
 	var received []string
-	full, err := svc.StreamFollowUp(context.Background(), &Roadmap{Title: "R"}, nil, "hi", func(chunk string) {
+	full, err := svc.StreamFollowUp(context.Background(), &domain.Roadmap{Title: "R"}, nil, "hi", func(chunk string) {
 		received = append(received, chunk)
 	})
 	if err != nil {
@@ -198,8 +184,6 @@ func TestStreamFollowUp_Success(t *testing.T) {
 	}
 }
 
-// redirectTransport rewrites every request to go to a fixed target server,
-// enabling test servers to intercept calls to the Anthropic API URL.
 type redirectTransport struct {
 	target string
 	base   http.RoundTripper

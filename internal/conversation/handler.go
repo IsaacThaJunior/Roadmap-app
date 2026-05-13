@@ -1,4 +1,4 @@
-package handlers
+package conversation
 
 import (
 	"context"
@@ -9,14 +9,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/roadmap/internal/auth"
 	"github.com/roadmap/internal/database"
 	"github.com/roadmap/internal/logctx"
-	"github.com/roadmap/internal/middleware"
+	"github.com/roadmap/internal/project"
 	"github.com/roadmap/internal/sender"
-	"github.com/roadmap/internal/service"
 )
 
-// interface consumed by ConversationHandler
 type conversationSvc interface {
 	AskFollowUp(ctx context.Context, userID uuid.UUID, roadmapID, question string) (string, error)
 	StreamFollowUp(ctx context.Context, userID uuid.UUID, roadmapID, question string, onChunk func(string)) error
@@ -39,13 +38,11 @@ type askQuestionResponse struct {
 	Answer string `json:"answer"`
 }
 
-// AskQuestion handles POST /roadmaps/{roadmapID}/messages.
-// Reads roadmapID from the URL and question from the request body.
 func (h *ConversationHandler) AskQuestion(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	lc := logctx.Get(ctx)
 
-	userID, ok := middleware.UserIDFromContext(ctx)
+	userID, ok := auth.UserIDFromContext(ctx)
 	if !ok {
 		sender.RespondWithError(ctx, w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
@@ -70,11 +67,11 @@ func (h *ConversationHandler) AskQuestion(w http.ResponseWriter, r *http.Request
 
 	answer, err := h.conversationSvc.AskFollowUp(ctx, userID, roadmapID, req.Question)
 	if err != nil {
-		if errors.Is(err, service.ErrFollowUpLimitExceeded) {
+		if errors.Is(err, ErrFollowUpLimitExceeded) {
 			sender.RespondWithError(ctx, w, http.StatusPaymentRequired, err)
 			return
 		}
-		if errors.Is(err, service.ErrRoadmapForbidden) {
+		if errors.Is(err, project.ErrRoadmapForbidden) {
 			sender.RespondWithError(ctx, w, http.StatusForbidden, err)
 			return
 		}
@@ -85,14 +82,11 @@ func (h *ConversationHandler) AskQuestion(w http.ResponseWriter, r *http.Request
 	sender.RespondWithJSON(w, http.StatusOK, askQuestionResponse{Answer: answer})
 }
 
-// AskQuestionStream handles POST /roadmaps/{roadmapID}/stream.
-// Identical flow to AskQuestion but sends chunks as Server-Sent Events so the
-// frontend can render the response as it arrives.
 func (h *ConversationHandler) AskQuestionStream(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	lc := logctx.Get(ctx)
 
-	userID, ok := middleware.UserIDFromContext(ctx)
+	userID, ok := auth.UserIDFromContext(ctx)
 	if !ok {
 		sender.RespondWithError(ctx, w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
@@ -131,11 +125,11 @@ func (h *ConversationHandler) AskQuestionStream(w http.ResponseWriter, r *http.R
 		flusher.Flush()
 	})
 	if err != nil {
-		if errors.Is(err, service.ErrFollowUpLimitExceeded) {
+		if errors.Is(err, ErrFollowUpLimitExceeded) {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", http.StatusText(http.StatusPaymentRequired))
-		} else if errors.Is(err, service.ErrProFeatureRequired) {
+		} else if errors.Is(err, ErrProFeatureRequired) {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", http.StatusText(http.StatusPaymentRequired))
-		} else if errors.Is(err, service.ErrRoadmapForbidden) {
+		} else if errors.Is(err, project.ErrRoadmapForbidden) {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", http.StatusText(http.StatusForbidden))
 		} else {
 			fmt.Fprintf(w, "event: error\ndata: internal server error\n\n")
@@ -148,13 +142,11 @@ func (h *ConversationHandler) AskQuestionStream(w http.ResponseWriter, r *http.R
 	flusher.Flush()
 }
 
-// GetConversationHistory handles GET /roadmaps/{roadmapID}/messages.
-// Returns all messages for the roadmap, oldest first, after verifying ownership.
 func (h *ConversationHandler) GetConversationHistory(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	lc := logctx.Get(ctx)
 
-	userID, ok := middleware.UserIDFromContext(ctx)
+	userID, ok := auth.UserIDFromContext(ctx)
 	if !ok {
 		sender.RespondWithError(ctx, w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
@@ -169,7 +161,7 @@ func (h *ConversationHandler) GetConversationHistory(w http.ResponseWriter, r *h
 
 	messages, err := h.conversationSvc.GetHistory(ctx, userID, roadmapID)
 	if err != nil {
-		if errors.Is(err, service.ErrRoadmapForbidden) {
+		if errors.Is(err, project.ErrRoadmapForbidden) {
 			sender.RespondWithError(ctx, w, http.StatusForbidden, err)
 			return
 		}

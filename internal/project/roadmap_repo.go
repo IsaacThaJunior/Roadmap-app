@@ -1,4 +1,4 @@
-package repo
+package project
 
 import (
 	"context"
@@ -19,8 +19,6 @@ func NewRoadmapRepo(db *database.Queries) *RoadmapRepo {
 	}
 }
 
-// CreateRoadmap inserts the AI-generated hierarchy into the roadmaps table and
-// returns the saved record.
 func (r *RoadmapRepo) CreateRoadmap(projectID string, structure []byte) (*database.Roadmap, error) {
 	realProjectID, err := parseID(projectID)
 	if err != nil {
@@ -39,8 +37,6 @@ func (r *RoadmapRepo) CreateRoadmap(projectID string, structure []byte) (*databa
 	return &roadmap, nil
 }
 
-// GetRoadmapByID fetches a roadmap by its own ID.
-// Used by the conversation service to load the hierarchy for AI context.
 func (r *RoadmapRepo) GetRoadmapByID(roadmapID string) (*database.Roadmap, error) {
 	realRoadmapID, err := parseID(roadmapID)
 	if err != nil {
@@ -55,8 +51,6 @@ func (r *RoadmapRepo) GetRoadmapByID(roadmapID string) (*database.Roadmap, error
 	return &roadmap, nil
 }
 
-// GetRoadmapByProjectID fetches the roadmap linked to a specific project,
-// used when a user revisits their idea. Returns the full hierarchy.
 func (r *RoadmapRepo) GetRoadmapByProjectID(projectID string) (*database.Roadmap, error) {
 	realProjectID, err := parseID(projectID)
 	if err != nil {

@@ -1,28 +1,25 @@
-package service
+package project
 
 import (
 	"errors"
 	"testing"
 
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
 )
-
-// ---- mocks ----
 
 type mockProjectRepo struct {
 	projects []database.Project
 	count    int
 	countErr error
-	createFn func(userID string, fd repo.FormData) (*database.Project, error)
+	createFn func(userID string, fd domain.FormData) (*database.Project, error)
 }
 
-func (m *mockProjectRepo) CreateProject(userID string, fd repo.FormData) (*database.Project, error) {
+func (m *mockProjectRepo) CreateProject(userID string, fd domain.FormData) (*database.Project, error) {
 	if m.createFn != nil {
 		return m.createFn(userID, fd)
 	}
-	p := &database.Project{}
-	return p, nil
+	return &database.Project{}, nil
 }
 
 func (m *mockProjectRepo) GetProjectCountByUserID(_ string) (int, error) {
@@ -38,23 +35,21 @@ func (m *mockUserPlan) GetUserPlan(_ string) (string, error) {
 	return m.plan, m.err
 }
 
-// ---- ValidateFormData ----
-
 func TestValidateFormData(t *testing.T) {
 	svc := &ProjectService{}
 
 	cases := []struct {
 		name      string
-		input     repo.FormData
-		wantField string // empty means no error expected
+		input     domain.FormData
+		wantField string
 	}{
-		{"valid", repo.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "a detailed description"}, ""},
-		{"missing app type", repo.FormData{ExperienceLevel: "beginner", Description: "long enough"}, "app_type"},
-		{"invalid app type", repo.FormData{AppType: "console", ExperienceLevel: "beginner", Description: "long enough"}, "app_type"},
-		{"missing level", repo.FormData{AppType: "web", Description: "long enough"}, "experience_level"},
-		{"invalid level", repo.FormData{AppType: "web", ExperienceLevel: "expert", Description: "long enough"}, "experience_level"},
-		{"missing description", repo.FormData{AppType: "web", ExperienceLevel: "beginner"}, "description"},
-		{"short description", repo.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "short"}, "description"},
+		{"valid", domain.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "a detailed description"}, ""},
+		{"missing app type", domain.FormData{ExperienceLevel: "beginner", Description: "long enough"}, "app_type"},
+		{"invalid app type", domain.FormData{AppType: "console", ExperienceLevel: "beginner", Description: "long enough"}, "app_type"},
+		{"missing level", domain.FormData{AppType: "web", Description: "long enough"}, "experience_level"},
+		{"invalid level", domain.FormData{AppType: "web", ExperienceLevel: "expert", Description: "long enough"}, "experience_level"},
+		{"missing description", domain.FormData{AppType: "web", ExperienceLevel: "beginner"}, "description"},
+		{"short description", domain.FormData{AppType: "web", ExperienceLevel: "beginner", Description: "short"}, "description"},
 	}
 
 	for _, tc := range cases {
@@ -79,8 +74,6 @@ func TestValidateFormData(t *testing.T) {
 		})
 	}
 }
-
-// ---- CheckUserLimit ----
 
 func TestCheckUserLimit_FreePlanUnderLimit(t *testing.T) {
 	svc := NewProjectService(
@@ -122,11 +115,9 @@ func TestCheckUserLimit_CountError(t *testing.T) {
 	}
 }
 
-// ---- CreateProject ----
-
 func TestCreateProject_ValidationFails(t *testing.T) {
 	svc := NewProjectService(&mockProjectRepo{}, &mockUserPlan{plan: "free"})
-	_, err := svc.CreateProject("uid", repo.FormData{}) // all fields empty
+	_, err := svc.CreateProject("uid", domain.FormData{})
 	if err == nil {
 		t.Fatal("expected validation error, got nil")
 	}
@@ -137,7 +128,7 @@ func TestCreateProject_LimitExceeded(t *testing.T) {
 		&mockProjectRepo{count: FreePlanMaxProjects},
 		&mockUserPlan{plan: "free"},
 	)
-	_, err := svc.CreateProject("uid", repo.FormData{
+	_, err := svc.CreateProject("uid", domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "a long enough description",
 	})
 	if err == nil {
@@ -150,7 +141,7 @@ func TestCreateProject_Success(t *testing.T) {
 		&mockProjectRepo{count: 0},
 		&mockUserPlan{plan: "free"},
 	)
-	project, err := svc.CreateProject("uid", repo.FormData{
+	project, err := svc.CreateProject("uid", domain.FormData{
 		AppType: "web", ExperienceLevel: "beginner", Description: "a long enough description",
 	})
 	if err != nil {

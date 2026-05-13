@@ -1,16 +1,15 @@
-package service
+package project
 
 import (
 	"fmt"
 	"strings"
 
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
 )
 
-// interfaces consumed by ProjectService
 type projectCreatorRepo interface {
-	CreateProject(userID string, formData repo.FormData) (*database.Project, error)
+	CreateProject(userID string, formData domain.FormData) (*database.Project, error)
 	GetProjectCountByUserID(userID string) (int, error)
 }
 
@@ -34,7 +33,7 @@ type ValidationError struct {
 	Message string `json:"message"`
 }
 
-func (s *ProjectService) ValidateFormData(formData repo.FormData) []ValidationError {
+func (s *ProjectService) ValidateFormData(formData domain.FormData) []ValidationError {
 	var errs []ValidationError
 
 	if strings.TrimSpace(formData.AppType) == "" {
@@ -83,13 +82,11 @@ func (s *ProjectService) CheckUserLimit(userID string) error {
 	return nil
 }
 
-// GetUserPlan exposes the plan lookup so handlers can pass it downstream
-// (e.g. to select the right AI prompt tier).
 func (s *ProjectService) GetUserPlan(userID string) (string, error) {
 	return s.userRepo.GetUserPlan(userID)
 }
 
-func (s *ProjectService) CreateProject(userID string, formData repo.FormData) (*database.Project, error) {
+func (s *ProjectService) CreateProject(userID string, formData domain.FormData) (*database.Project, error) {
 	if validationErrors := s.ValidateFormData(formData); len(validationErrors) > 0 {
 		return nil, fmt.Errorf("validation failed: %s", FormatValidationErrors(validationErrors))
 	}

@@ -1,4 +1,4 @@
-package service
+package ai
 
 import (
 	"bufio"
@@ -10,46 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roadmap/internal/domain"
 	"github.com/roadmap/internal/logctx"
-	"github.com/roadmap/internal/repo"
 )
 
 const anthropicAPIURL = "https://api.anthropic.com/v1/messages"
 const anthropicVersion = "2023-06-01"
 const anthropicModel = "claude-opus-4-7"
-
-// ---- Roadmap hierarchy types ----
-
-type RoadmapFunction struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-
-type RoadmapFeature struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Functions   []RoadmapFunction `json:"functions"`
-}
-
-type RoadmapPhase struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Features    []RoadmapFeature `json:"features"`
-}
-
-type Roadmap struct {
-	Title    string         `json:"title"`
-	Overview string         `json:"overview"`
-	Phases   []RoadmapPhase `json:"phases"`
-}
-
-// ConversationMessage represents a single turn in a follow-up conversation.
-type ConversationMessage struct {
-	Role    string `json:"role"`    // "user" or "assistant"
-	Content string `json:"content"`
-}
-
-// ---- Anthropic API types ----
 
 type anthropicRequest struct {
 	Model     string             `json:"model"`
@@ -70,7 +37,6 @@ type anthropicResponse struct {
 	} `json:"content"`
 }
 
-// streamEvent is a single SSE event from the Anthropic streaming API.
 type streamEvent struct {
 	Type  string `json:"type"`
 	Delta struct {
@@ -78,8 +44,6 @@ type streamEvent struct {
 		Text string `json:"text"`
 	} `json:"delta"`
 }
-
-// ---- Service ----
 
 type AIService struct {
 	apiKey string
@@ -93,43 +57,31 @@ func NewAIService(apiKey string) *AIService {
 	}
 }
 
-// RoadmapTier controls how much detail the AI is asked to produce.
-type RoadmapTier string
-
-const (
-	TierGuest RoadmapTier = "guest" // 2 phases, preview quality
-	TierFree  RoadmapTier = "free"  // 3-5 phases, standard
-	TierPro   RoadmapTier = "pro"   // full depth + time estimates
-)
-
-// BuildRoadmapPrompt is the standard (free-tier) prompt.
-func (a *AIService) BuildRoadmapPrompt(formData repo.FormData) string {
-	return a.buildPromptForTier(formData, TierFree)
+func (a *AIService) BuildRoadmapPrompt(formData domain.FormData) string {
+	return a.buildPromptForTier(formData, domain.TierFree)
 }
 
-// BuildGuestRoadmapPrompt builds the limited preview prompt for unauthenticated users.
-func (a *AIService) BuildGuestRoadmapPrompt(formData repo.FormData) string {
-	return a.buildPromptForTier(formData, TierGuest)
+func (a *AIService) BuildGuestRoadmapPrompt(formData domain.FormData) string {
+	return a.buildPromptForTier(formData, domain.TierGuest)
 }
 
-// BuildProRoadmapPrompt builds the enhanced prompt for pro users.
-func (a *AIService) BuildProRoadmapPrompt(formData repo.FormData) string {
-	return a.buildPromptForTier(formData, TierPro)
+func (a *AIService) BuildProRoadmapPrompt(formData domain.FormData) string {
+	return a.buildPromptForTier(formData, domain.TierPro)
 }
 
-func (a *AIService) buildPromptForTier(formData repo.FormData, tier RoadmapTier) string {
+func (a *AIService) buildPromptForTier(formData domain.FormData, tier domain.RoadmapTier) string {
 	var phaseRule, structureNote, extraFields string
 
 	switch tier {
-	case TierGuest:
+	case domain.TierGuest:
 		phaseRule = "Return EXACTLY 2 phases — this is a preview. Keep features and functions concise."
 		structureNote = "This is a preview roadmap. Full depth is available after creating a free account."
 		extraFields = ""
-	case TierFree:
+	case domain.TierFree:
 		phaseRule = "Return 3 to 5 phases covering the full project lifecycle."
 		structureNote = ""
 		extraFields = ""
-	case TierPro:
+	case domain.TierPro:
 		phaseRule = "Return as many phases as the project genuinely requires — do not artificially limit."
 		structureNote = ""
 		extraFields = `
@@ -194,22 +146,19 @@ Think through the full lifecycle: architecture decisions, data modelling, core l
 	)
 }
 
-// GenerateRoadmap calls the standard (free) prompt and parses the response.
-func (a *AIService) GenerateRoadmap(ctx context.Context, formData repo.FormData) (*Roadmap, error) {
+func (a *AIService) GenerateRoadmap(ctx context.Context, formData domain.FormData) (*domain.Roadmap, error) {
 	return a.generateWithPrompt(ctx, a.BuildRoadmapPrompt(formData), 4096)
 }
 
-// GenerateGuestRoadmap calls the limited guest prompt.
-func (a *AIService) GenerateGuestRoadmap(ctx context.Context, formData repo.FormData) (*Roadmap, error) {
+func (a *AIService) GenerateGuestRoadmap(ctx context.Context, formData domain.FormData) (*domain.Roadmap, error) {
 	return a.generateWithPrompt(ctx, a.BuildGuestRoadmapPrompt(formData), 2048)
 }
 
-// GenerateProRoadmap calls the enhanced pro prompt.
-func (a *AIService) GenerateProRoadmap(ctx context.Context, formData repo.FormData) (*Roadmap, error) {
+func (a *AIService) GenerateProRoadmap(ctx context.Context, formData domain.FormData) (*domain.Roadmap, error) {
 	return a.generateWithPrompt(ctx, a.BuildProRoadmapPrompt(formData), 8192)
 }
 
-func (a *AIService) generateWithPrompt(ctx context.Context, prompt string, maxTokens int) (*Roadmap, error) {
+func (a *AIService) generateWithPrompt(ctx context.Context, prompt string, maxTokens int) (*domain.Roadmap, error) {
 	text, err := a.makeRequest(ctx, anthropicRequest{
 		Model:     anthropicModel,
 		MaxTokens: maxTokens,
@@ -219,7 +168,7 @@ func (a *AIService) generateWithPrompt(ctx context.Context, prompt string, maxTo
 		return nil, err
 	}
 
-	var roadmap Roadmap
+	var roadmap domain.Roadmap
 	if err := json.Unmarshal([]byte(text), &roadmap); err != nil {
 		return nil, fmt.Errorf("AI returned invalid JSON: %w", err)
 	}
@@ -227,9 +176,7 @@ func (a *AIService) generateWithPrompt(ctx context.Context, prompt string, maxTo
 	return &roadmap, nil
 }
 
-// BuildFollowUpPrompt constructs a prompt that keeps the AI anchored to the
-// original roadmap and full conversation history, without generating any code.
-func (a *AIService) BuildFollowUpPrompt(roadmap *Roadmap, history []ConversationMessage, question string) string {
+func (a *AIService) BuildFollowUpPrompt(roadmap *domain.Roadmap, history []domain.ConversationMessage, question string) string {
 	roadmapJSON, _ := json.MarshalIndent(roadmap, "", "  ")
 
 	var sb strings.Builder
@@ -264,9 +211,7 @@ func (a *AIService) BuildFollowUpPrompt(roadmap *Roadmap, history []Conversation
 	return sb.String()
 }
 
-// SendFollowUp calls BuildFollowUpPrompt and sends it to Anthropic, returning
-// the AI's plain-text response. This powers the conversational drill-down feature.
-func (a *AIService) SendFollowUp(ctx context.Context, roadmap *Roadmap, history []ConversationMessage, question string) (string, error) {
+func (a *AIService) SendFollowUp(ctx context.Context, roadmap *domain.Roadmap, history []domain.ConversationMessage, question string) (string, error) {
 	prompt := a.BuildFollowUpPrompt(roadmap, history, question)
 
 	text, err := a.makeRequest(ctx, anthropicRequest{
@@ -281,8 +226,6 @@ func (a *AIService) SendFollowUp(ctx context.Context, roadmap *Roadmap, history 
 	return text, nil
 }
 
-// makeRequest sends a request to the Anthropic Messages API and returns the
-// raw text of the first content block.
 func (a *AIService) makeRequest(ctx context.Context, body anthropicRequest) (string, error) {
 	bodyBytes, err := json.Marshal(body)
 	if err != nil {
@@ -321,10 +264,7 @@ func (a *AIService) makeRequest(ctx context.Context, body anthropicRequest) (str
 	return aiResp.Content[0].Text, nil
 }
 
-// StreamFollowUp calls BuildFollowUpPrompt and streams the response back chunk
-// by chunk via onChunk. It returns the full accumulated text so the caller can
-// persist it after streaming completes.
-func (a *AIService) StreamFollowUp(ctx context.Context, roadmap *Roadmap, history []ConversationMessage, question string, onChunk func(string)) (string, error) {
+func (a *AIService) StreamFollowUp(ctx context.Context, roadmap *domain.Roadmap, history []domain.ConversationMessage, question string, onChunk func(string)) (string, error) {
 	prompt := a.BuildFollowUpPrompt(roadmap, history, question)
 	return a.makeStreamingRequest(ctx, anthropicRequest{
 		Model:     anthropicModel,
@@ -334,8 +274,6 @@ func (a *AIService) StreamFollowUp(ctx context.Context, roadmap *Roadmap, histor
 	}, onChunk)
 }
 
-// makeStreamingRequest sends a streaming request to Anthropic, calls onChunk for
-// every text delta, and returns the complete response text once the stream ends.
 func (a *AIService) makeStreamingRequest(ctx context.Context, body anthropicRequest, onChunk func(string)) (string, error) {
 	bodyBytes, err := json.Marshal(body)
 	if err != nil {

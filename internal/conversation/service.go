@@ -1,4 +1,4 @@
-package service
+package conversation
 
 import (
 	"context"
@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
+	"github.com/roadmap/internal/domain"
 	"github.com/roadmap/internal/logctx"
+	"github.com/roadmap/internal/project"
 )
 
 const FreeFollowUpLimit = 5
@@ -16,7 +18,6 @@ const FreeFollowUpLimit = 5
 var ErrFollowUpLimitExceeded = errors.New("follow-up limit reached")
 var ErrProFeatureRequired = errors.New("streaming responses require a Pro plan")
 
-// interfaces consumed by ConversationService
 type messageStorer interface {
 	SaveMessage(roadmapID, role, content string) (*database.Message, error)
 	GetMessagesByRoadmapID(roadmapID string) ([]database.Message, error)
@@ -35,8 +36,8 @@ type planProvider interface {
 }
 
 type followUpAIProvider interface {
-	SendFollowUp(ctx context.Context, roadmap *Roadmap, history []ConversationMessage, question string) (string, error)
-	StreamFollowUp(ctx context.Context, roadmap *Roadmap, history []ConversationMessage, question string, onChunk func(string)) (string, error)
+	SendFollowUp(ctx context.Context, roadmap *domain.Roadmap, history []domain.ConversationMessage, question string) (string, error)
+	StreamFollowUp(ctx context.Context, roadmap *domain.Roadmap, history []domain.ConversationMessage, question string, onChunk func(string)) (string, error)
 }
 
 type ConversationService struct {
@@ -63,30 +64,26 @@ func NewConversationService(
 	}
 }
 
-// preparedFollowUp holds the validated, parsed data shared by AskFollowUp and StreamFollowUp.
 type preparedFollowUp struct {
-	roadmap *Roadmap
-	history []ConversationMessage
+	roadmap *domain.Roadmap
+	history []domain.ConversationMessage
 	plan    string
 }
 
-// prepare owns every step that is common to both AskFollowUp and StreamFollowUp:
-// ownership check, single message fetch, limit check, roadmap unmarshal.
 func (s *ConversationService) prepare(userID uuid.UUID, roadmapID string) (*preparedFollowUp, error) {
 	dbRoadmap, err := s.roadmapRepo.GetRoadmapByID(roadmapID)
 	if err != nil {
 		return nil, fmt.Errorf("roadmap not found: %w", err)
 	}
 
-	project, err := s.projectRepo.GetProjectByID(dbRoadmap.ProjectID.String())
+	proj, err := s.projectRepo.GetProjectByID(dbRoadmap.ProjectID.String())
 	if err != nil {
 		return nil, fmt.Errorf("project not found: %w", err)
 	}
-	if project.UserID != userID {
-		return nil, ErrRoadmapForbidden
+	if proj.UserID != userID {
+		return nil, project.ErrRoadmapForbidden
 	}
 
-	// Fetch messages ONCE — used for both the limit check and conversation history.
 	dbMessages, err := s.messageRepo.GetMessagesByRoadmapID(roadmapID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load conversation history: %w", err)
@@ -100,21 +97,19 @@ func (s *ConversationService) prepare(userID uuid.UUID, roadmapID string) (*prep
 		return nil, err
 	}
 
-	var roadmap Roadmap
+	var roadmap domain.Roadmap
 	if err := json.Unmarshal(dbRoadmap.Structure, &roadmap); err != nil {
 		return nil, fmt.Errorf("failed to parse roadmap structure: %w", err)
 	}
 
-	history := make([]ConversationMessage, len(dbMessages))
+	history := make([]domain.ConversationMessage, len(dbMessages))
 	for i, msg := range dbMessages {
-		history[i] = ConversationMessage{Role: msg.Role, Content: msg.Content}
+		history[i] = domain.ConversationMessage{Role: msg.Role, Content: msg.Content}
 	}
 
 	return &preparedFollowUp{roadmap: &roadmap, history: history, plan: plan}, nil
 }
 
-// checkFollowUpLimit counts user-role messages against the free tier ceiling.
-// It is private — callers pass the already-fetched slice to avoid a second DB round-trip.
 func (s *ConversationService) checkFollowUpLimit(plan string, messages []database.Message) error {
 	if plan != "free" {
 		return nil
@@ -132,8 +127,6 @@ func (s *ConversationService) checkFollowUpLimit(plan string, messages []databas
 	return nil
 }
 
-// AskFollowUp verifies ownership, enforces the limit, calls the AI, and
-// persists both the user question and AI answer.
 func (s *ConversationService) AskFollowUp(ctx context.Context, userID uuid.UUID, roadmapID, question string) (string, error) {
 	p, err := s.prepare(userID, roadmapID)
 	if err != nil {
@@ -156,8 +149,6 @@ func (s *ConversationService) AskFollowUp(ctx context.Context, userID uuid.UUID,
 	return answer, nil
 }
 
-// StreamFollowUp is identical to AskFollowUp but streams chunks via onChunk as
-// they arrive from the AI. Streaming is a Pro-only feature.
 func (s *ConversationService) StreamFollowUp(ctx context.Context, userID uuid.UUID, roadmapID, question string, onChunk func(string)) error {
 	p, err := s.prepare(userID, roadmapID)
 	if err != nil {
@@ -183,20 +174,18 @@ func (s *ConversationService) StreamFollowUp(ctx context.Context, userID uuid.UU
 	return nil
 }
 
-// GetHistory verifies ownership then returns all messages for a roadmap, oldest
-// first, ready to display in the chat UI on revisit.
 func (s *ConversationService) GetHistory(ctx context.Context, userID uuid.UUID, roadmapID string) ([]database.Message, error) {
 	dbRoadmap, err := s.roadmapRepo.GetRoadmapByID(roadmapID)
 	if err != nil {
 		return nil, fmt.Errorf("roadmap not found: %w", err)
 	}
 
-	project, err := s.projectRepo.GetProjectByID(dbRoadmap.ProjectID.String())
+	proj, err := s.projectRepo.GetProjectByID(dbRoadmap.ProjectID.String())
 	if err != nil {
 		return nil, fmt.Errorf("project not found: %w", err)
 	}
-	if project.UserID != userID {
-		return nil, ErrRoadmapForbidden
+	if proj.UserID != userID {
+		return nil, project.ErrRoadmapForbidden
 	}
 
 	messages, err := s.messageRepo.GetMessagesByRoadmapID(roadmapID)

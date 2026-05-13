@@ -1,4 +1,4 @@
-package repo
+package conversation
 
 import (
 	"context"
@@ -19,8 +19,6 @@ func NewMessageRepo(db *database.Queries) *MessageRepo {
 	}
 }
 
-// SaveMessage inserts a single message into the messages table.
-// role must be "user" or "assistant".
 func (m *MessageRepo) SaveMessage(roadmapID, role, content string) (*database.Message, error) {
 	realRoadmapID, err := parseID(roadmapID)
 	if err != nil {
@@ -40,8 +38,6 @@ func (m *MessageRepo) SaveMessage(roadmapID, role, content string) (*database.Me
 	return &msg, nil
 }
 
-// GetMessagesByRoadmapID fetches all messages for a roadmap ordered oldest
-// first, matching the order the AI expects for conversation context.
 func (m *MessageRepo) GetMessagesByRoadmapID(roadmapID string) ([]database.Message, error) {
 	realRoadmapID, err := parseID(roadmapID)
 	if err != nil {
@@ -54,4 +50,12 @@ func (m *MessageRepo) GetMessagesByRoadmapID(roadmapID string) ([]database.Messa
 	}
 
 	return messages, nil
+}
+
+func parseID(id string) (uuid.UUID, error) {
+	realID, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return realID, nil
 }

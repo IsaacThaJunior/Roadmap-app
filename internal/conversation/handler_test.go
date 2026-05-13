@@ -1,18 +1,20 @@
-package handlers
+package conversation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/roadmap/internal/auth"
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/service"
+	"github.com/roadmap/internal/project"
 )
-
-// ---- mock ----
 
 type mockConversationSvc struct {
 	answer    string
@@ -41,13 +43,46 @@ func (m *mockConversationSvc) GetHistory(_ context.Context, _ uuid.UUID, _ strin
 	return m.messages, m.histErr
 }
 
-// ---- helper ----
+func newRequest(method, path string, body any) *http.Request {
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest(method, path, bytes.NewReader(b))
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func record(handler http.HandlerFunc, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	handler(w, r)
+	return w
+}
+
+func newAuthRequest(method, path string, body any, userID uuid.UUID) *http.Request {
+	r := newRequest(method, path, body)
+	ctx := auth.ContextWithUserID(r.Context(), userID)
+	return r.WithContext(ctx)
+}
+
+func withChiParam(r *http.Request, key, val string) *http.Request {
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add(key, val)
+	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+}
 
 func newConvHandler(svc conversationSvc) *ConversationHandler {
 	return NewConversationHandler(svc)
 }
 
-// ---- AskQuestion ----
+type flushRecorder struct {
+	*httptest.ResponseRecorder
+}
+
+func (f *flushRecorder) Flush() { f.ResponseRecorder.Flush() }
+
+func recordStream(handler http.HandlerFunc, r *http.Request) *flushRecorder {
+	rec := &flushRecorder{httptest.NewRecorder()}
+	handler(rec, r)
+	return rec
+}
 
 func TestAskQuestion_MissingAuth(t *testing.T) {
 	h := newConvHandler(&mockConversationSvc{})
@@ -75,7 +110,7 @@ func TestAskQuestion_MissingQuestion(t *testing.T) {
 
 func TestAskQuestion_LimitExceeded(t *testing.T) {
 	uid := uuid.New()
-	h := newConvHandler(&mockConversationSvc{askErr: service.ErrFollowUpLimitExceeded})
+	h := newConvHandler(&mockConversationSvc{askErr: ErrFollowUpLimitExceeded})
 	r := withChiParam(
 		newAuthRequest(http.MethodPost, "/roadmaps/rm-1/messages", map[string]string{"question": "q"}, uid),
 		"roadmapID", "rm-1",
@@ -88,7 +123,7 @@ func TestAskQuestion_LimitExceeded(t *testing.T) {
 
 func TestAskQuestion_Forbidden(t *testing.T) {
 	uid := uuid.New()
-	h := newConvHandler(&mockConversationSvc{askErr: service.ErrRoadmapForbidden})
+	h := newConvHandler(&mockConversationSvc{askErr: project.ErrRoadmapForbidden})
 	r := withChiParam(
 		newAuthRequest(http.MethodPost, "/roadmaps/rm-1/messages", map[string]string{"question": "q"}, uid),
 		"roadmapID", "rm-1",
@@ -115,28 +150,11 @@ func TestAskQuestion_Success(t *testing.T) {
 	}
 }
 
-// ---- AskQuestionStream ----
-
-// flushRecorder wraps ResponseRecorder and adds an http.Flusher
-// implementation so the streaming handler can flush without panicking.
-type flushRecorder struct {
-	*httptest.ResponseRecorder
-}
-
-func (f *flushRecorder) Flush() { f.ResponseRecorder.Flush() }
-
-func recordStream(handler http.HandlerFunc, r *http.Request) *flushRecorder {
-	rec := &flushRecorder{httptest.NewRecorder()}
-	handler(rec, r)
-	return rec
-}
-
 func TestAskQuestionStream_MissingAuth(t *testing.T) {
 	h := newConvHandler(&mockConversationSvc{})
 	r := withChiParam(newRequest(http.MethodPost, "/roadmaps/rm-1/stream", map[string]string{
 		"question": "q",
 	}), "roadmapID", "rm-1")
-	// regular recorder — no flusher check because handler returns 401 before that
 	w := record(h.AskQuestionStream, r)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("got %d, want %d", w.Code, http.StatusUnauthorized)
@@ -145,7 +163,7 @@ func TestAskQuestionStream_MissingAuth(t *testing.T) {
 
 func TestAskQuestionStream_Forbidden(t *testing.T) {
 	uid := uuid.New()
-	h := newConvHandler(&mockConversationSvc{streamErr: service.ErrRoadmapForbidden})
+	h := newConvHandler(&mockConversationSvc{streamErr: project.ErrRoadmapForbidden})
 	r := withChiParam(
 		newAuthRequest(http.MethodPost, "/roadmaps/rm-1/stream", map[string]string{"question": "q"}, uid),
 		"roadmapID", "rm-1",
@@ -162,7 +180,7 @@ func TestAskQuestionStream_Forbidden(t *testing.T) {
 
 func TestAskQuestionStream_LimitExceeded(t *testing.T) {
 	uid := uuid.New()
-	h := newConvHandler(&mockConversationSvc{streamErr: service.ErrFollowUpLimitExceeded})
+	h := newConvHandler(&mockConversationSvc{streamErr: ErrFollowUpLimitExceeded})
 	r := withChiParam(
 		newAuthRequest(http.MethodPost, "/roadmaps/rm-1/stream", map[string]string{"question": "q"}, uid),
 		"roadmapID", "rm-1",
@@ -191,8 +209,6 @@ func TestAskQuestionStream_Success_DeliversChunksAndDone(t *testing.T) {
 	}
 }
 
-// ---- GetConversationHistory ----
-
 func TestGetConversationHistory_MissingAuth(t *testing.T) {
 	h := newConvHandler(&mockConversationSvc{})
 	r := withChiParam(newRequest(http.MethodGet, "/roadmaps/rm-1/messages", nil), "roadmapID", "rm-1")
@@ -204,7 +220,7 @@ func TestGetConversationHistory_MissingAuth(t *testing.T) {
 
 func TestGetConversationHistory_Forbidden(t *testing.T) {
 	uid := uuid.New()
-	h := newConvHandler(&mockConversationSvc{histErr: service.ErrRoadmapForbidden})
+	h := newConvHandler(&mockConversationSvc{histErr: project.ErrRoadmapForbidden})
 	r := withChiParam(
 		newAuthRequest(http.MethodGet, "/roadmaps/rm-1/messages", nil, uid),
 		"roadmapID", "rm-1",
@@ -235,4 +251,3 @@ func TestGetConversationHistory_Success(t *testing.T) {
 		t.Errorf("response missing messages: %s", body)
 	}
 }
-

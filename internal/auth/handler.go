@@ -1,4 +1,4 @@
-package handlers
+package auth
 
 import (
 	"encoding/json"
@@ -9,10 +9,8 @@ import (
 	"github.com/roadmap/internal/database"
 	"github.com/roadmap/internal/logctx"
 	"github.com/roadmap/internal/sender"
-	"github.com/roadmap/internal/service"
 )
 
-// interfaces consumed by AuthHandler
 type userStorer interface {
 	CreateUser(email, hashedPassword string) (*database.User, error)
 	GetUserByEmail(email string) (*database.User, error)
@@ -58,7 +56,7 @@ func (a *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hashedPassword, err := service.HashPassword(params.Password)
+	hashedPassword, err := HashPassword(params.Password)
 	if err != nil {
 		sender.RespondWithError(ctx, w, http.StatusInternalServerError, err)
 		return
@@ -104,7 +102,7 @@ func (a *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !service.CheckPassword(params.Password, user.HashedPassword) {
+	if !CheckPassword(params.Password, user.HashedPassword) {
 		sender.RespondWithError(ctx, w, http.StatusNotFound, errors.New("Not found"))
 		return
 	}

@@ -1,4 +1,4 @@
-package service
+package project
 
 import (
 	"context"
@@ -8,12 +8,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
 )
 
 var ErrRoadmapForbidden = errors.New("roadmap does not belong to this user")
 
-// interfaces consumed by RoadmapService
 type roadmapPersister interface {
 	CreateRoadmap(projectID string, structure []byte) (*database.Roadmap, error)
 	GetRoadmapByProjectID(projectID string) (*database.Roadmap, error)
@@ -24,8 +23,8 @@ type projectGetter interface {
 }
 
 type roadmapAIProvider interface {
-	GenerateRoadmap(ctx context.Context, formData repo.FormData) (*Roadmap, error)
-	GenerateProRoadmap(ctx context.Context, formData repo.FormData) (*Roadmap, error)
+	GenerateRoadmap(ctx context.Context, formData domain.FormData) (*domain.Roadmap, error)
+	GenerateProRoadmap(ctx context.Context, formData domain.FormData) (*domain.Roadmap, error)
 }
 
 type RoadmapService struct {
@@ -38,11 +37,8 @@ func NewRoadmapService(roadmapRepo roadmapPersister, projectRepo projectGetter, 
 	return &RoadmapService{roadmapRepo: roadmapRepo, projectRepo: projectRepo, aiService: aiService}
 }
 
-// GenerateAndSaveRoadmap generates a roadmap using the appropriate prompt depth
-// for the user's plan, then persists it. Pro users receive the enhanced prompt
-// with time estimates; free users receive the standard prompt.
-func (s *RoadmapService) GenerateAndSaveRoadmap(ctx context.Context, projectID string, formData repo.FormData, plan string) (*database.Roadmap, error) {
-	var generated *Roadmap
+func (s *RoadmapService) GenerateAndSaveRoadmap(ctx context.Context, projectID string, formData domain.FormData, plan string) (*database.Roadmap, error) {
+	var generated *domain.Roadmap
 	var err error
 	if plan == "pro" {
 		generated, err = s.aiService.GenerateProRoadmap(ctx, formData)

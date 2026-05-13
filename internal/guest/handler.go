@@ -1,4 +1,4 @@
-package handlers
+package guest
 
 import (
 	"context"
@@ -6,17 +6,16 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/roadmap/internal/auth"
 	"github.com/roadmap/internal/database"
-	"github.com/roadmap/internal/middleware"
-	"github.com/roadmap/internal/repo"
+	"github.com/roadmap/internal/domain"
+	"github.com/roadmap/internal/project"
 	"github.com/roadmap/internal/sender"
-	"github.com/roadmap/internal/service"
 )
 
-// interface consumed by GuestHandler
 type guestSvc interface {
 	GetOrCreateSession(existingToken, ip string) (string, error)
-	GenerateRoadmap(ctx context.Context, token string, formData repo.FormData) (*service.GuestRoadmapResult, error)
+	GenerateRoadmap(ctx context.Context, token string, formData domain.FormData) (*GuestRoadmapResult, error)
 	ClaimRoadmap(ctx context.Context, token, userID string) (*database.Roadmap, error)
 }
 
@@ -49,14 +48,11 @@ type guestClaimRequest struct {
 	SessionToken string `json:"session_token"`
 }
 
-// GenerateRoadmap handles POST /api/v1/guest/roadmap.
-// Rate limiting (3 req / 15 min per IP) is applied at the router level.
-// The per-session daily cap (1 roadmap) is enforced inside GuestService.
 func (h *GuestHandler) GenerateRoadmap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	ip := middleware.GuestClientIP(r)
-	existingToken, _ := middleware.GuestSessionFromContext(ctx)
+	ip := GuestClientIP(r)
+	existingToken, _ := GuestSessionFromContext(ctx)
 
 	token, err := h.svc.GetOrCreateSession(existingToken, ip)
 	if err != nil {
@@ -74,7 +70,7 @@ func (h *GuestHandler) GenerateRoadmap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	formData := repo.FormData{
+	formData := domain.FormData{
 		AppType:         req.AppType,
 		ExperienceLevel: req.ExperienceLevel,
 		Description:     req.Description,
@@ -82,11 +78,11 @@ func (h *GuestHandler) GenerateRoadmap(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.svc.GenerateRoadmap(ctx, token, formData)
 	if err != nil {
-		if errors.Is(err, service.ErrGuestLimitReached) {
+		if errors.Is(err, ErrGuestLimitReached) {
 			sender.RespondWithError(ctx, w, http.StatusTooManyRequests, err)
 			return
 		}
-		if errors.Is(err, service.ErrGuestSessionInvalid) {
+		if errors.Is(err, ErrGuestSessionInvalid) {
 			sender.RespondWithError(ctx, w, http.StatusUnauthorized, err)
 			return
 		}
@@ -94,8 +90,7 @@ func (h *GuestHandler) GenerateRoadmap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write the session cookie so the browser carries it automatically.
-	middleware.SetGuestSessionCookie(w, token)
+	SetGuestSessionCookie(w, token)
 
 	sender.RespondWithJSON(w, http.StatusCreated, guestGenerateResponse{
 		SessionToken: result.SessionToken,
@@ -107,14 +102,10 @@ func (h *GuestHandler) GenerateRoadmap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ClaimRoadmap handles POST /api/v1/guest/claim.
-// Requires a valid JWT (user must have just registered). Accepts the session
-// token in the request body, creates a proper project + roadmap for the user,
-// and returns the new roadmap.
 func (h *GuestHandler) ClaimRoadmap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	userID, ok := middleware.UserIDFromContext(ctx)
+	userID, ok := auth.UserIDFromContext(ctx)
 	if !ok {
 		sender.RespondWithError(ctx, w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
@@ -132,7 +123,7 @@ func (h *GuestHandler) ClaimRoadmap(w http.ResponseWriter, r *http.Request) {
 
 	roadmap, err := h.svc.ClaimRoadmap(ctx, req.SessionToken, userID.String())
 	if err != nil {
-		if errors.Is(err, service.ErrGuestSessionInvalid) {
+		if errors.Is(err, ErrGuestSessionInvalid) {
 			sender.RespondWithError(ctx, w, http.StatusNotFound, err)
 			return
 		}
@@ -140,10 +131,9 @@ func (h *GuestHandler) ClaimRoadmap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Clear the guest cookie — they're a real user now.
-	middleware.ClearGuestSessionCookie(w)
+	ClearGuestSessionCookie(w)
 
-	sender.RespondWithJSON(w, http.StatusCreated, roadmapResponse{
+	sender.RespondWithJSON(w, http.StatusCreated, project.RoadmapResponse{
 		ID:        roadmap.ID,
 		ProjectID: roadmap.ProjectID,
 		Structure: json.RawMessage(roadmap.Structure),

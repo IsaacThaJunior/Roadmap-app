@@ -1,4 +1,4 @@
-package repo
+package project
 
 import (
 	"context"
@@ -6,18 +6,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/roadmap/internal/database"
+	"github.com/roadmap/internal/domain"
 )
 
 type ProjectRepo struct {
 	db  *database.Queries
 	ctx context.Context
-}
-
-type FormData struct {
-	AppType string `json:"app_type"` // e.g., "mobile", "web", "desktop"
-	// Platform        string `json:"platform"`         // e.g., "iOS", "Android", "React", "Vue"
-	ExperienceLevel string `json:"experience_level"` // e.g., "beginner", "intermediate", "advanced"
-	Description     string `json:"description"`      // project description
 }
 
 func NewProject(db *database.Queries) *ProjectRepo {
@@ -28,22 +22,19 @@ func NewProject(db *database.Queries) *ProjectRepo {
 }
 
 func parseID(id string) (uuid.UUID, error) {
-	RealUserID, err := uuid.Parse(id)
+	realID, err := uuid.Parse(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
-
-	return RealUserID, nil
+	return realID, nil
 }
 
-func (p *ProjectRepo) CreateProject(userID string, formData FormData) (*database.Project, error) {
-	// First parse the userID
-	RealUserID, err := parseID(userID)
+func (p *ProjectRepo) CreateProject(userID string, formData domain.FormData) (*database.Project, error) {
+	realUserID, err := parseID(userID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Marshall the data into JSON
 	formDataJSON, err := json.Marshal(formData)
 	if err != nil {
 		return nil, err
@@ -51,10 +42,9 @@ func (p *ProjectRepo) CreateProject(userID string, formData FormData) (*database
 
 	project, err := p.db.CreateProject(p.ctx, database.CreateProjectParams{
 		ID:       uuid.New(),
-		UserID:   RealUserID,
+		UserID:   realUserID,
 		FormData: formDataJSON,
 	})
-
 	if err != nil {
 		return nil, err
 	}
@@ -63,13 +53,12 @@ func (p *ProjectRepo) CreateProject(userID string, formData FormData) (*database
 }
 
 func (p *ProjectRepo) GetProjectsByUserID(userID string) ([]database.Project, error) {
-	// First parse the userID
-	RealUserID, err := parseID(userID)
+	realUserID, err := parseID(userID)
 	if err != nil {
 		return nil, err
 	}
 
-	projects, err := p.db.GetProjectsByUserID(p.ctx, RealUserID)
+	projects, err := p.db.GetProjectsByUserID(p.ctx, realUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -78,13 +67,12 @@ func (p *ProjectRepo) GetProjectsByUserID(userID string) ([]database.Project, er
 }
 
 func (p *ProjectRepo) GetProjectByID(projectID string) (*database.Project, error) {
-	// First parse the projectID
-	RealProjectID, err := parseID(projectID)
+	realProjectID, err := parseID(projectID)
 	if err != nil {
 		return nil, err
 	}
 
-	project, err := p.db.GetProjectByID(p.ctx, RealProjectID)
+	project, err := p.db.GetProjectByID(p.ctx, realProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +81,11 @@ func (p *ProjectRepo) GetProjectByID(projectID string) (*database.Project, error
 }
 
 func (p *ProjectRepo) GetProjectCountByUserID(userID string) (int, error) {
-	RealUserID, err := parseID(userID)
+	realUserID, err := parseID(userID)
 	if err != nil {
 		return 0, err
 	}
-	count, err := p.db.CountProjectsByUserID(p.ctx, RealUserID)
+	count, err := p.db.CountProjectsByUserID(p.ctx, realUserID)
 	if err != nil {
 		return 0, err
 	}

@@ -1,4 +1,4 @@
-package service
+package auth
 
 import (
 	"errors"
@@ -34,7 +34,6 @@ func HashPassword(password string) (string, error) {
 
 func CheckPassword(password, hashedPassword string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-
 	return err == nil
 }
 
